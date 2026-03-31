@@ -45,7 +45,7 @@ def parse_rss(feed_content, source_url, keyword=None):
 
 
 def main():
-    target_keyword = "ransomware"
+    target_keyword = "Virus"
     scraped_data = []
 
     feed_file = Path("Resources/rss_urls.txt")
@@ -58,6 +58,8 @@ def main():
 
     for feed_url in rss_feeds:
         print(f"[*] Fetching feed: {feed_url}")
+        print(target_keyword)
+
 
         try:
             # bypass downloading
@@ -78,7 +80,6 @@ def main():
         json.dump(scraped_data, f, indent=2, ensure_ascii=False)
 
     print(f"\n[*] Successfully saved {len(scraped_data)} items.")
-
 
 if __name__ == "__main__":
     main()
