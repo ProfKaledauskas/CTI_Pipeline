@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 FEED_FILE = Path(
     os.getenv("INTEL_FEED_FILE", str(BASE_DIR / "Resources" / "test_sources.txt"))
