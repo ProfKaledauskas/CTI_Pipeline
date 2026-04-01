@@ -1,16 +1,16 @@
 import logging
 
-import psycopg2
-from psycopg2 import dict_row
+import psycopg
+from psycopg.rows import dict_row
 
 logger = logging.getLogger(__name__)
 
 
-def get_connection(dsn: str) -> psycopg2.Connection:
-    return psycopg2.connect(dsn, row_factory=dict_row)
+def get_connection(dsn: str) -> psycopg.Connection:
+    return psycopg.connect(dsn, row_factory=dict_row)
 
 
-def init_db(conn: psycopg2.Connection) -> None:
+def init_db(conn: psycopg.Connection) -> None:
     sql = """
     CREATE TABLE IF NOT EXISTS sources (
         id SERIAL PRIMARY KEY,
@@ -75,7 +75,7 @@ def init_db(conn: psycopg2.Connection) -> None:
 
 
 def upsert_source(
-    conn: psycopg2.Connection,
+    conn: psycopg.Connection,
     *,
     domain: str,
     base_url: str,
@@ -99,7 +99,7 @@ def upsert_source(
     return row
 
 
-def list_sources(conn: psycopg2.Connection) -> list[dict]:
+def list_sources(conn: psycopg.Connection) -> list[dict]:
     with conn.cursor() as cur:
         cur.execute("SELECT * FROM sources ORDER BY domain")
         rows = cur.fetchall()
@@ -107,7 +107,7 @@ def list_sources(conn: psycopg2.Connection) -> list[dict]:
 
 
 def upsert_endpoint(
-    conn: psycopg2.Connection,
+    conn: psycopg.Connection,
     *,
     endpoint_type: str,
     url: str,
@@ -130,7 +130,7 @@ def upsert_endpoint(
     return row
 
 
-def list_endpoints(conn: psycopg2.Connection, endpoint_type: str) -> list[dict]:
+def list_endpoints(conn: psycopg.Connection, endpoint_type: str) -> list[dict]:
     query = """
     SELECT *
     FROM discovery_endpoints
@@ -145,7 +145,7 @@ def list_endpoints(conn: psycopg2.Connection, endpoint_type: str) -> list[dict]:
     return rows
 
 
-def mark_endpoint_success(conn: psycopg2.Connection, endpoint_id: int) -> None:
+def mark_endpoint_success(conn: psycopg.Connection, endpoint_id: int) -> None:
     query = """
     UPDATE discovery_endpoints
     SET last_checked_at = NOW(),
@@ -161,7 +161,7 @@ def mark_endpoint_success(conn: psycopg2.Connection, endpoint_id: int) -> None:
 
 
 def mark_endpoint_error(
-    conn: psycopg2.Connection,
+    conn: psycopg.Connection,
     endpoint_id: int,
     error: str,
 ) -> None:
@@ -179,7 +179,7 @@ def mark_endpoint_error(
 
 
 def upsert_article(
-    conn: psycopg2.Connection,
+    conn: psycopg.Connection,
     *,
     source_id: int,
     url: str,
@@ -273,14 +273,14 @@ def upsert_article(
     return row["id"]
 
 
-def get_article_by_url(conn: psycopg2.Connection, url: str) -> dict | None:
+def get_article_by_url(conn: psycopg.Connection, url: str) -> dict | None:
     with conn.cursor() as cur:
         cur.execute("SELECT * FROM articles WHERE url = %s", (url,))
         row = cur.fetchone()
     return row
 
 
-def get_pending_articles(conn: psycopg2.Connection, limit: int) -> list[dict]:
+def get_pending_articles(conn: psycopg.Connection, limit: int) -> list[dict]:
     query = """
     SELECT *
     FROM articles
@@ -298,7 +298,7 @@ def get_pending_articles(conn: psycopg2.Connection, limit: int) -> list[dict]:
 
 
 def mark_article_enriched(
-    conn: psycopg2.Connection,
+    conn: psycopg.Connection,
     *,
     article_id: int,
     canonical_url: str | None,
@@ -339,7 +339,7 @@ def mark_article_enriched(
 
 
 def mark_article_error(
-    conn: psycopg2.Connection,
+    conn: psycopg.Connection,
     *,
     article_id: int,
     error: str,
@@ -357,7 +357,7 @@ def mark_article_error(
     conn.commit()
 
 
-def get_counts(conn: psycopg2.Connection) -> dict:
+def get_counts(conn: psycopg.Connection) -> dict:
     query = """
     SELECT
         COUNT(*) AS total_articles,

@@ -4,7 +4,7 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 FEED_FILE = Path(
-    os.getenv("INTEL_FEED_FILE", str(BASE_DIR / "Resources" / "rss_urls.txt"))
+    os.getenv("INTEL_FEED_FILE", str(BASE_DIR / "Resources" / "test_sources.txt"))
 )
 
 DB_HOST = os.getenv("INTEL_DB_HOST", "127.0.0.1")
