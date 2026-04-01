@@ -1,0 +1,343 @@
+import logging
+import time
+
+from .articles import extract_article
+from .config import (
+    DATABASE_DSN,
+    ENRICH_LIMIT_PER_RUN,
+    FEED_FILE,
+    IMPERSONATE,
+    MAX_SITEMAP_URLS_PER_SOURCE,
+    MIN_ARTICLE_LENGTH,
+    REQUEST_TIMEOUT,
+    SLEEP_SECONDS,
+)
+from .db import (
+    get_article_by_url,
+    get_connection,
+    get_counts,
+    get_pending_articles,
+    init_db,
+    list_endpoints,
+    list_sources,
+    mark_article_enriched,
+    mark_article_error,
+    mark_endpoint_error,
+    mark_endpoint_success,
+    upsert_article,
+    upsert_endpoint,
+    upsert_source,
+)
+from .feeds import parse_feed
+from .indicators import extract_indicators
+from .sitemaps import discover_sitemap_endpoints, iter_sitemap_urls
+from .utils import (
+    HttpClient,
+    base_url_from_url,
+    domain_from_url,
+    is_probably_content_url,
+    json_dump,
+    json_load_list,
+    load_nonempty_lines,
+    normalize_url,
+    sha256_text,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def _merge_json_list(existing_json: str | None, new_value: str) -> str:
+    values = set(json_load_list(existing_json))
+    values.add(new_value)
+    return json_dump(sorted(values))
+
+
+def _ensure_source(conn, url: str, name: str | None = None) -> dict:
+    domain = domain_from_url(url)
+    base_url = base_url_from_url(url)
+    source_name = name or domain
+
+    return upsert_source(
+        conn,
+        domain=domain,
+        base_url=base_url,
+        name=source_name,
+    )
+
+
+def register_feed_endpoints(conn) -> None:
+    if not FEED_FILE.exists():
+        raise FileNotFoundError(f"Feed file not found: {FEED_FILE}")
+
+    feed_urls = [normalize_url(item) for item in load_nonempty_lines(FEED_FILE)]
+    count = 0
+
+    for feed_url in feed_urls:
+        if not feed_url:
+            continue
+
+        upsert_endpoint(
+            conn,
+            endpoint_type="feed",
+            url=feed_url,
+            source_id=None,
+        )
+        count += 1
+
+    logger.info("Registered %s feed endpoints", count)
+
+
+def ingest_feeds(conn, http_client: HttpClient) -> None:
+    endpoints = list_endpoints(conn, "feed")
+
+    for endpoint in endpoints:
+        logger.info("Fetching feed: %s", endpoint["url"])
+
+        try:
+            content = http_client.get_bytes(endpoint["url"])
+            parsed = parse_feed(content)
+
+            endpoint_source_id = endpoint["source_id"]
+
+            if parsed.site_url:
+                source = _ensure_source(
+                    conn,
+                    url=parsed.site_url,
+                    name=parsed.site_title,
+                )
+                endpoint_source_id = source["id"]
+                upsert_endpoint(
+                    conn,
+                    endpoint_type="feed",
+                    url=endpoint["url"],
+                    source_id=endpoint_source_id,
+                )
+
+            saved = 0
+
+            for item in parsed.items:
+                source = _ensure_source(
+                    conn,
+                    url=item.url,
+                    name=parsed.site_title,
+                )
+
+                if endpoint_source_id is None:
+                    endpoint_source_id = source["id"]
+                    upsert_endpoint(
+                        conn,
+                        endpoint_type="feed",
+                        url=endpoint["url"],
+                        source_id=endpoint_source_id,
+                    )
+
+                existing = get_article_by_url(conn, item.url)
+
+                discovered_via_json = _merge_json_list(
+                    existing["discovered_via_json"] if existing else None,
+                    "feed",
+                )
+                discovery_sources_json = _merge_json_list(
+                    existing["discovery_sources_json"] if existing else None,
+                    endpoint["url"],
+                )
+
+                upsert_article(
+                    conn,
+                    source_id=source["id"],
+                    url=item.url,
+                    title=item.title,
+                    summary=item.summary,
+                    published_at=item.published_at,
+                    source_lastmod_at=None,
+                    discovered_via_json=discovered_via_json,
+                    discovery_sources_json=discovery_sources_json,
+                )
+                saved += 1
+
+            mark_endpoint_success(conn, endpoint["id"])
+            logger.info(
+                "Feed done: %s | parsed=%s | saved=%s",
+                endpoint["url"],
+                len(parsed.items),
+                saved,
+            )
+
+        except Exception as exc:
+            mark_endpoint_error(conn, endpoint["id"], str(exc))
+            logger.exception("Feed failed: %s", endpoint["url"])
+
+        time.sleep(SLEEP_SECONDS)
+
+
+def discover_sitemaps_for_sources(conn, http_client: HttpClient) -> None:
+    sources = list_sources(conn)
+
+    for source in sources:
+        logger.info("Discovering sitemaps for source: %s", source["domain"])
+
+        try:
+            sitemap_urls = discover_sitemap_endpoints(
+                http_client,
+                source["base_url"],
+            )
+
+            for sitemap_url in sitemap_urls:
+                upsert_endpoint(
+                    conn,
+                    endpoint_type="sitemap",
+                    url=sitemap_url,
+                    source_id=source["id"],
+                )
+
+            logger.info(
+                "Sitemap discovery complete: %s | found=%s",
+                source["domain"],
+                len(sitemap_urls),
+            )
+
+        except Exception as exc:
+            logger.exception(
+                "Sitemap discovery failed for %s: %s",
+                source["domain"],
+                exc,
+            )
+
+        time.sleep(SLEEP_SECONDS)
+
+
+def ingest_sitemaps(conn, http_client: HttpClient) -> None:
+    endpoints = list_endpoints(conn, "sitemap")
+
+    for endpoint in endpoints:
+        logger.info("Fetching sitemap: %s", endpoint["url"])
+
+        try:
+            items = iter_sitemap_urls(
+                http_client,
+                endpoint["url"],
+                MAX_SITEMAP_URLS_PER_SOURCE,
+            )
+
+            saved = 0
+
+            for item in items:
+                if not is_probably_content_url(item.url):
+                    continue
+
+                source_id = endpoint["source_id"]
+                if source_id is None:
+                    source = _ensure_source(conn, item.url)
+                    source_id = source["id"]
+                    upsert_endpoint(
+                        conn,
+                        endpoint_type="sitemap",
+                        url=endpoint["url"],
+                        source_id=source_id,
+                    )
+
+                existing = get_article_by_url(conn, item.url)
+
+                discovered_via_json = _merge_json_list(
+                    existing["discovered_via_json"] if existing else None,
+                    "sitemap",
+                )
+                discovery_sources_json = _merge_json_list(
+                    existing["discovery_sources_json"] if existing else None,
+                    endpoint["url"],
+                )
+
+                upsert_article(
+                    conn,
+                    source_id=source_id,
+                    url=item.url,
+                    title=None,
+                    summary=None,
+                    published_at=None,
+                    source_lastmod_at=item.lastmod_at,
+                    discovered_via_json=discovered_via_json,
+                    discovery_sources_json=discovery_sources_json,
+                )
+                saved += 1
+
+            mark_endpoint_success(conn, endpoint["id"])
+            logger.info(
+                "Sitemap done: %s | parsed=%s | saved=%s",
+                endpoint["url"],
+                len(items),
+                saved,
+            )
+
+        except Exception as exc:
+            mark_endpoint_error(conn, endpoint["id"], str(exc))
+            logger.exception("Sitemap failed: %s", endpoint["url"])
+
+        time.sleep(SLEEP_SECONDS)
+
+
+def enrich_pending_articles(conn, http_client: HttpClient) -> None:
+    pending_articles = get_pending_articles(conn, ENRICH_LIMIT_PER_RUN)
+    logger.info("Pending articles for enrichment: %s", len(pending_articles))
+
+    for article in pending_articles:
+        logger.info("Enriching: %s", article["url"])
+
+        try:
+            html = http_client.get_text(article["url"])
+            extracted = extract_article(html, article["url"])
+
+            text = (extracted.text or "").strip()
+            if len(text) < MIN_ARTICLE_LENGTH:
+                raise RuntimeError(
+                    f"Extracted article text too short ({len(text)} chars)"
+                )
+
+            indicators = extract_indicators(text)
+            content_hash = sha256_text(text)
+
+            mark_article_enriched(
+                conn,
+                article_id=article["id"],
+                canonical_url=extracted.canonical_url,
+                title=extracted.title or article["title"],
+                published_at=extracted.published_at or article["published_at"],
+                article_text=text,
+                content_hash=content_hash,
+                indicators_json=json_dump(indicators),
+            )
+
+            logger.info("Enriched article id=%s", article["id"])
+
+        except Exception as exc:
+            mark_article_error(
+                conn,
+                article_id=article["id"],
+                error=str(exc),
+            )
+            logger.exception("Enrichment failed: %s", article["url"])
+
+        time.sleep(SLEEP_SECONDS)
+
+
+def run_pipeline() -> None:
+    conn = get_connection(DATABASE_DSN)
+
+    try:
+        init_db(conn)
+
+        http_client = HttpClient(
+            timeout=REQUEST_TIMEOUT,
+            impersonate=IMPERSONATE,
+        )
+
+        register_feed_endpoints(conn)
+        ingest_feeds(conn, http_client)
+        discover_sitemaps_for_sources(conn, http_client)
+        ingest_sitemaps(conn, http_client)
+        enrich_pending_articles(conn, http_client)
+
+        counts = get_counts(conn)
+        logger.info("Run complete: %s", counts)
+
+    finally:
+        conn.close()

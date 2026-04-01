@@ -1,0 +1,374 @@
+import logging
+
+import psycopg2
+from psycopg2 import dict_row
+
+logger = logging.getLogger(__name__)
+
+
+def get_connection(dsn: str) -> psycopg2.Connection:
+    return psycopg2.connect(dsn, row_factory=dict_row)
+
+
+def init_db(conn: psycopg2.Connection) -> None:
+    sql = """
+    CREATE TABLE IF NOT EXISTS sources (
+        id SERIAL PRIMARY KEY,
+        name TEXT NOT NULL,
+        domain TEXT NOT NULL UNIQUE,
+        base_url TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS discovery_endpoints (
+        id SERIAL PRIMARY KEY,
+        source_id INTEGER REFERENCES sources(id) ON DELETE SET NULL,
+        endpoint_type TEXT NOT NULL CHECK (endpoint_type IN ('feed', 'sitemap')),
+        url TEXT NOT NULL,
+        last_checked_at TIMESTAMPTZ,
+        last_success_at TIMESTAMPTZ,
+        last_error TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE(endpoint_type, url)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_discovery_endpoints_source_id
+        ON discovery_endpoints(source_id);
+
+    CREATE TABLE IF NOT EXISTS articles (
+        id BIGSERIAL PRIMARY KEY,
+        source_id INTEGER REFERENCES sources(id) ON DELETE RESTRICT,
+        url TEXT NOT NULL UNIQUE,
+        canonical_url TEXT,
+        title TEXT,
+        summary TEXT,
+        published_at TIMESTAMPTZ,
+        source_lastmod_at TIMESTAMPTZ,
+        article_text TEXT,
+        content_hash TEXT,
+        indicators_json TEXT,
+        discovered_via_json TEXT NOT NULL DEFAULT '[]',
+        discovery_sources_json TEXT NOT NULL DEFAULT '[]',
+        status TEXT NOT NULL DEFAULT 'discovered'
+            CHECK (status IN ('discovered', 'enriched', 'error')),
+        error TEXT,
+        first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        fetched_at TIMESTAMPTZ
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_articles_source_id
+        ON articles(source_id);
+
+    CREATE INDEX IF NOT EXISTS idx_articles_status
+        ON articles(status);
+
+    CREATE INDEX IF NOT EXISTS idx_articles_published_at
+        ON articles(published_at);
+    """
+
+    with conn.cursor() as cur:
+        cur.execute(sql)
+    conn.commit()
+
+
+def upsert_source(
+    conn: psycopg2.Connection,
+    *,
+    domain: str,
+    base_url: str,
+    name: str,
+) -> dict:
+    query = """
+    INSERT INTO sources (name, domain, base_url)
+    VALUES (%s, %s, %s)
+    ON CONFLICT (domain)
+    DO UPDATE SET
+        name = COALESCE(NULLIF(EXCLUDED.name, ''), sources.name),
+        base_url = COALESCE(NULLIF(EXCLUDED.base_url, ''), sources.base_url),
+        updated_at = NOW()
+    RETURNING *
+    """
+
+    with conn.cursor() as cur:
+        cur.execute(query, (name, domain, base_url))
+        row = cur.fetchone()
+    conn.commit()
+    return row
+
+
+def list_sources(conn: psycopg2.Connection) -> list[dict]:
+    with conn.cursor() as cur:
+        cur.execute("SELECT * FROM sources ORDER BY domain")
+        rows = cur.fetchall()
+    return rows
+
+
+def upsert_endpoint(
+    conn: psycopg2.Connection,
+    *,
+    endpoint_type: str,
+    url: str,
+    source_id: int | None = None,
+) -> dict:
+    query = """
+    INSERT INTO discovery_endpoints (source_id, endpoint_type, url)
+    VALUES (%s, %s, %s)
+    ON CONFLICT (endpoint_type, url)
+    DO UPDATE SET
+        source_id = COALESCE(EXCLUDED.source_id, discovery_endpoints.source_id),
+        updated_at = NOW()
+    RETURNING *
+    """
+
+    with conn.cursor() as cur:
+        cur.execute(query, (source_id, endpoint_type, url))
+        row = cur.fetchone()
+    conn.commit()
+    return row
+
+
+def list_endpoints(conn: psycopg2.Connection, endpoint_type: str) -> list[dict]:
+    query = """
+    SELECT *
+    FROM discovery_endpoints
+    WHERE endpoint_type = %s
+    ORDER BY id
+    """
+
+    with conn.cursor() as cur:
+        cur.execute(query, (endpoint_type,))
+        rows = cur.fetchall()
+
+    return rows
+
+
+def mark_endpoint_success(conn: psycopg2.Connection, endpoint_id: int) -> None:
+    query = """
+    UPDATE discovery_endpoints
+    SET last_checked_at = NOW(),
+        last_success_at = NOW(),
+        last_error = NULL,
+        updated_at = NOW()
+    WHERE id = %s
+    """
+
+    with conn.cursor() as cur:
+        cur.execute(query, (endpoint_id,))
+    conn.commit()
+
+
+def mark_endpoint_error(
+    conn: psycopg2.Connection,
+    endpoint_id: int,
+    error: str,
+) -> None:
+    query = """
+    UPDATE discovery_endpoints
+    SET last_checked_at = NOW(),
+        last_error = %s,
+        updated_at = NOW()
+    WHERE id = %s
+    """
+
+    with conn.cursor() as cur:
+        cur.execute(query, (error[:2000], endpoint_id))
+    conn.commit()
+
+
+def upsert_article(
+    conn: psycopg2.Connection,
+    *,
+    source_id: int,
+    url: str,
+    title: str | None,
+    summary: str | None,
+    published_at,
+    source_lastmod_at,
+    discovered_via_json: str,
+    discovery_sources_json: str,
+) -> int:
+    existing_query = """
+    SELECT id,
+           title,
+           summary,
+           published_at,
+           source_lastmod_at,
+           discovered_via_json,
+           discovery_sources_json
+    FROM articles
+    WHERE url = %s
+    """
+
+    with conn.cursor() as cur:
+        cur.execute(existing_query, (url,))
+        existing = cur.fetchone()
+
+    if existing:
+        update_query = """
+        UPDATE articles
+        SET source_id = COALESCE(source_id, %s),
+            title = COALESCE(title, %s),
+            summary = COALESCE(summary, %s),
+            published_at = COALESCE(published_at, %s),
+            source_lastmod_at = COALESCE(source_lastmod_at, %s),
+            discovered_via_json = %s,
+            discovery_sources_json = %s,
+            last_seen_at = NOW()
+        WHERE id = %s
+        """
+
+        with conn.cursor() as cur:
+            cur.execute(
+                update_query,
+                (
+                    source_id,
+                    title,
+                    summary,
+                    published_at,
+                    source_lastmod_at,
+                    discovered_via_json,
+                    discovery_sources_json,
+                    existing["id"],
+                ),
+            )
+        conn.commit()
+        return existing["id"]
+
+    insert_query = """
+    INSERT INTO articles (
+        source_id,
+        url,
+        title,
+        summary,
+        published_at,
+        source_lastmod_at,
+        discovered_via_json,
+        discovery_sources_json,
+        status
+    )
+    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'discovered')
+    RETURNING id
+    """
+
+    with conn.cursor() as cur:
+        cur.execute(
+            insert_query,
+            (
+                source_id,
+                url,
+                title,
+                summary,
+                published_at,
+                source_lastmod_at,
+                discovered_via_json,
+                discovery_sources_json,
+            ),
+        )
+        row = cur.fetchone()
+
+    conn.commit()
+    return row["id"]
+
+
+def get_article_by_url(conn: psycopg2.Connection, url: str) -> dict | None:
+    with conn.cursor() as cur:
+        cur.execute("SELECT * FROM articles WHERE url = %s", (url,))
+        row = cur.fetchone()
+    return row
+
+
+def get_pending_articles(conn: psycopg2.Connection, limit: int) -> list[dict]:
+    query = """
+    SELECT *
+    FROM articles
+    WHERE article_text IS NULL
+      AND status IN ('discovered', 'error')
+    ORDER BY COALESCE(published_at, first_seen_at) DESC NULLS LAST, id DESC
+    LIMIT %s
+    """
+
+    with conn.cursor() as cur:
+        cur.execute(query, (limit,))
+        rows = cur.fetchall()
+
+    return rows
+
+
+def mark_article_enriched(
+    conn: psycopg2.Connection,
+    *,
+    article_id: int,
+    canonical_url: str | None,
+    title: str | None,
+    published_at,
+    article_text: str,
+    content_hash: str,
+    indicators_json: str,
+) -> None:
+    query = """
+    UPDATE articles
+    SET canonical_url = COALESCE(canonical_url, %s),
+        title = %s,
+        published_at = COALESCE(published_at, %s),
+        article_text = %s,
+        content_hash = %s,
+        indicators_json = %s,
+        fetched_at = NOW(),
+        status = 'enriched',
+        error = NULL
+    WHERE id = %s
+    """
+
+    with conn.cursor() as cur:
+        cur.execute(
+            query,
+            (
+                canonical_url,
+                title,
+                published_at,
+                article_text,
+                content_hash,
+                indicators_json,
+                article_id,
+            ),
+        )
+    conn.commit()
+
+
+def mark_article_error(
+    conn: psycopg2.Connection,
+    *,
+    article_id: int,
+    error: str,
+) -> None:
+    query = """
+    UPDATE articles
+    SET fetched_at = NOW(),
+        status = 'error',
+        error = %s
+    WHERE id = %s
+    """
+
+    with conn.cursor() as cur:
+        cur.execute(query, (error[:3000], article_id))
+    conn.commit()
+
+
+def get_counts(conn: psycopg2.Connection) -> dict:
+    query = """
+    SELECT
+        COUNT(*) AS total_articles,
+        COUNT(*) FILTER (WHERE status = 'enriched') AS enriched_articles,
+        COUNT(*) FILTER (WHERE status = 'error') AS error_articles,
+        COUNT(*) FILTER (WHERE status = 'discovered') AS discovered_articles
+    FROM articles
+    """
+
+    with conn.cursor() as cur:
+        cur.execute(query)
+        row = cur.fetchone()
+
+    return row

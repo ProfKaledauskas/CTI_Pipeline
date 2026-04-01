@@ -1,0 +1,37 @@
+import os
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+FEED_FILE = Path(
+    os.getenv("INTEL_FEED_FILE", str(BASE_DIR / "Resources" / "rss_urls.txt"))
+)
+
+DB_HOST = os.getenv("INTEL_DB_HOST", "127.0.0.1")
+DB_PORT = int(os.getenv("INTEL_DB_PORT", "5432"))
+DB_NAME = os.getenv("INTEL_DB_NAME", "intel_pipeline")
+DB_USER = os.getenv("INTEL_DB_USER", "intel")
+DB_PASSWORD = os.getenv("INTEL_DB_PASSWORD", "intel")
+
+DATABASE_DSN = os.getenv(
+    "INTEL_DATABASE_DSN",
+    (
+        f"host={DB_HOST} "
+        f"port={DB_PORT} "
+        f"dbname={DB_NAME} "
+        f"user={DB_USER} "
+        f"password={DB_PASSWORD}"
+    ),
+)
+
+REQUEST_TIMEOUT = int(os.getenv("INTEL_REQUEST_TIMEOUT", "20"))
+IMPERSONATE = os.getenv("INTEL_IMPERSONATE", "chrome")
+SLEEP_SECONDS = float(os.getenv("INTEL_SLEEP_SECONDS", "1.0"))
+
+MAX_SITEMAP_URLS_PER_SOURCE = int(
+    os.getenv("INTEL_MAX_SITEMAP_URLS_PER_SOURCE", "500")
+)
+ENRICH_LIMIT_PER_RUN = int(os.getenv("INTEL_ENRICH_LIMIT_PER_RUN", "300"))
+MIN_ARTICLE_LENGTH = int(os.getenv("INTEL_MIN_ARTICLE_LENGTH", "200"))
+
+LOG_LEVEL = os.getenv("INTEL_LOG_LEVEL", "INFO")
