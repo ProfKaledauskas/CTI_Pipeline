@@ -642,10 +642,864 @@ The current schema includes indexes on:
 These support common filtering and lookup operations during ingestion and
 enrichment.
 
-### Persistence behavior
+### Persistence Behavior
 
 - URLs are deduplicated at the database level using `UNIQUE`
 - source updates preserve existing values when new values are empty
 - endpoint updates preserve existing `source_id` unless a new one is supplied
 - article updates preserve previously stored metadata when the new value is null
 - discovery methods and discovery source URLs are merged into JSON list fields
+
+## Module Documentation
+
+- `config.py` — runtime configuration
+- `utils.py` — shared helpers, URL handling, HTTP client, JSON helpers, logging
+- `db.py` — PostgreSQL schema and persistence operations
+- `feeds.py` — RSS/Atom parsing
+- `sitemaps.py` — sitemap discovery and XML parsing
+- `articles.py` — article content and metadata extraction
+- `indicators.py` — regex-based indicator extraction
+- `pipeline.py` — orchestration of the full ingestion and enrichment process
+- `main.py` — application entrypoint
+
+---
+
+### `config.py`
+
+#### Responsibility
+
+`config.py` centralizes runtime configuration. It reads values from environment
+variables and exposes them as module-level constants used by the rest of the
+pipeline.
+
+This module is the source for:
+
+- file locations
+- database connection settings
+- HTTP behavior
+- processing limits
+- runtime throttling
+- logging level
+
+#### Key settings
+##### Processing limits
+
+- `MAX_SITEMAP_URLS_PER_SOURCE` — limit for sitemap URL collection
+- `ENRICH_LIMIT_PER_RUN` — max number of articles to enrich in one run
+- `MIN_ARTICLE_LENGTH` — minimum extracted article text length
+
+These act as safety and control boundaries during ingestion and enrichment.
+
+### `utils.py`
+
+#### Responsibility
+
+`utils.py` contains cross-cutting helpers used across the project. It includes:
+
+- logging setup
+- file reading
+- URL normalization and filtering
+- domain/base URL extraction
+- hashing
+- JSON serialization helpers
+- HTTP client wrapper
+
+This module is foundational because many other modules depend on its shared
+functions.
+
+#### Runtime role
+
+`utils.py` is involved throughout the runtime:
+
+- startup logging configuration
+- loading feed endpoint URLs from disk
+- normalizing article, feed, and sitemap URLs
+- filtering likely non-article sitemap URLs
+- serializing structured data into JSON strings for DB storage
+- downloading feeds, sitemaps, and article pages
+
+---
+
+#### Constants
+
+##### `TRACKING_PARAMS`
+Set of query parameters removed during URL normalization, such as:
+
+- `utm_source`
+- `utm_medium`
+- `fbclid`
+- `gclid`
+
+Purpose:
+remove tracking noise so URLs deduplicate more reliably.
+
+##### `BLOCKED_EXTENSIONS`
+File extensions considered unlikely to be article pages, such as:
+
+- images
+- PDFs
+- archives
+- XML/JSON/text feeds
+
+Used by `is_probably_content_url()`.
+
+##### `BLOCKED_PATH_MARKERS`
+Path fragments that usually represent index-like pages rather than article
+content, such as:
+
+- `/tag/`
+- `/category/`
+- `/author/`
+- `/feed`
+
+Used to reduce sitemap noise before article records are created.
+
+---
+
+#### Functions
+
+##### `configure_logging(level: str) -> None`
+Initializes application logging with:
+
+- a resolved logging level
+- a consistent message format
+
+Role in runtime:
+called from `main.py` before the pipeline starts so all later modules emit
+structured logs.
+
+##### `load_nonempty_lines(file_path: Path) -> list[str]`
+Reads a text file and returns only meaningful lines.
+
+Behavior:
+
+- strips whitespace
+- ignores empty lines
+- ignores comment lines starting with `#`
+
+Role in runtime:
+used by `register_feed_endpoints()` to load feed URLs from the configured file.
+
+##### `normalize_url(url: str) -> str`
+Normalizes URLs into a more stable, deduplicated form.
+
+Behavior:
+
+- trims whitespace
+- lowercases scheme and netloc
+- removes trailing slash from path except root
+- removes tracking query parameters
+- drops fragments
+
+Role in runtime:
+one of the most important helper functions in the project. It is used when
+storing:
+
+- feed URLs
+- sitemap URLs
+- article URLs
+- canonical article URLs
+
+This directly improves deduplication quality.
+
+##### `domain_from_url(url: str) -> str`
+Extracts the domain from a URL and removes a leading `www.`.
+
+Role in runtime:
+used when creating or identifying `sources`.
+
+##### `base_url_from_url(url: str) -> str`
+Builds a root URL from a full URL.
+
+Example:
+
+- input: `https://example.com/path/page`
+- output: `https://example.com`
+
+Role in runtime:
+used when creating a source record and when checking default sitemap locations.
+
+##### `is_probably_content_url(url: str) -> bool`
+Heuristically decides whether a URL is likely to be an article/content page.
+
+Checks:
+
+- scheme must be `http` or `https`
+- extension must not be in blocked extension set
+- path must not contain blocked markers
+
+Role in runtime:
+used during sitemap ingestion to reduce junk URLs before inserting articles.
+
+##### `sha256_text(text: str) -> str`
+Returns a SHA-256 hex digest of article text.
+
+Role in runtime:
+used during enrichment to track content identity and support future deduplication
+or change detection.
+
+##### `json_dump(value: object) -> str`
+Serializes Python objects to JSON text with UTF-8 friendly output.
+
+Role in runtime:
+used mainly to store indicators and JSON-list metadata inside text DB fields.
+
+##### `json_load_list(value: str | None) -> list[str]`
+Safely parses a JSON string expected to contain a list.
+
+Behavior:
+
+- returns `[]` on empty input
+- returns `[]` on JSON decode failure
+- coerces list elements to strings
+
+Role in runtime:
+used when merging article discovery metadata.
+
+---
+
+#### Class: `HttpClient`
+
+##### Responsibility
+Provides a minimal wrapper around `curl_cffi.requests.Session()` for fetching
+content.
+
+This class standardizes:
+
+- timeout handling
+- browser impersonation
+- redirect behavior
+- response error checking
+
+##### `__init__(self, timeout: int, impersonate: str) -> None`
+Stores runtime settings and creates a reusable HTTP session.
+
+Role in runtime:
+instantiated once in `run_pipeline()` and reused for all HTTP requests.
+
+##### `get_bytes(self, url: str) -> bytes`
+Fetches a URL and returns raw response bytes.
+
+Used for:
+
+- feed downloads
+- sitemap downloads
+
+Raises an exception if HTTP status is 400 or higher.
+
+##### `get_text(self, url: str) -> str`
+Fetches a URL and returns response text.
+
+Used for:
+
+- `robots.txt`
+- article HTML pages
+
+Raises an exception if HTTP status is 400 or higher.
+
+#### Why this module matters
+
+`utils.py` provides the glue functions that keep the rest of the code clean.
+Without it, URL handling, JSON safety, request logic, and logging would be
+duplicated across multiple modules.
+
+---
+
+### `db.py`
+
+#### Responsibility
+
+`db.py` is the persistence layer of the project. It is responsible for:
+
+- opening the PostgreSQL connection
+- creating the database schema
+- inserting and updating records
+- retrieving work items for the pipeline
+- tracking endpoint/article processing state
+
+This module is the interface between the pipeline logic and the database.
+
+#### Runtime role
+
+Almost every stage of the runtime depends on `db.py`:
+
+- startup initializes schema
+- feed registration inserts endpoints
+- feed ingestion inserts/updates sources and articles
+- sitemap ingestion inserts/updates endpoints and articles
+- enrichment updates article content and status
+- final reporting reads summary counts
+
+---
+
+#### Functions
+
+##### `get_connection(dsn: str) -> psycopg.Connection`
+Creates and returns a PostgreSQL connection using psycopg.
+
+Important detail:
+it uses `dict_row` so result rows behave like dictionaries. This simplifies
+later code because pipeline functions can access columns by name.
+
+Role in runtime:
+called once from `run_pipeline()`.
+
+---
+
+#### Schema management
+
+##### `init_db(conn: psycopg.Connection) -> None`
+Creates the required tables and indexes if they do not already exist.
+
+Tables created:
+
+- `sources`
+- `discovery_endpoints`
+- `articles`
+
+Indexes created:
+
+- `idx_discovery_endpoints_source_id`
+- `idx_articles_source_id`
+- `idx_articles_status`
+- `idx_articles_published_at`
+
+Role in runtime:
+called at the start of every run to ensure the database is ready.
+
+---
+
+#### Source functions
+
+##### `upsert_source(conn, *, domain: str, base_url: str, name: str) -> dict`
+Inserts a source if it does not exist, or updates it if the domain already
+exists.
+
+Conflict key:
+
+- `domain`
+
+Update behavior:
+
+- preserves existing values if new ones are empty
+- refreshes `updated_at`
+
+Role in runtime:
+used during feed and sitemap processing whenever a source needs to be created or
+linked.
+
+##### `list_sources(conn) -> list[dict]`
+Returns all source rows ordered by domain.
+
+Role in runtime:
+used before sitemap discovery so the pipeline knows which websites to inspect.
+
+---
+
+#### Endpoint functions
+
+##### `upsert_endpoint(conn, *, endpoint_type: str, url: str, source_id: int | None = None) -> dict`
+Inserts or updates a discovery endpoint.
+
+Conflict key:
+
+- `(endpoint_type, url)`
+
+Update behavior:
+
+- preserves existing `source_id` unless a new one is provided
+- updates `updated_at`
+
+Role in runtime:
+used for both feed and sitemap endpoint registration.
+
+##### `list_endpoints(conn, endpoint_type: str) -> list[dict]`
+Returns all endpoints of a given type.
+
+Role in runtime:
+used by:
+
+- `ingest_feeds()` for `feed`
+- `ingest_sitemaps()` for `sitemap`
+
+##### `mark_endpoint_success(conn, endpoint_id: int) -> None`
+Marks a feed or sitemap endpoint as successfully processed.
+
+Updates:
+
+- `last_checked_at`
+- `last_success_at`
+- clears `last_error`
+
+Role in runtime:
+called after a successful feed or sitemap run.
+
+##### `mark_endpoint_error(conn, endpoint_id: int, error: str) -> None`
+Marks endpoint processing failure.
+
+Updates:
+
+- `last_checked_at`
+- `last_error`
+- `updated_at`
+
+Role in runtime:
+called if feed or sitemap fetching/parsing fails.
+
+---
+
+#### Article functions
+
+##### `upsert_article(...) -> int`
+Creates or updates an article record.
+
+Input includes:
+
+- `source_id`
+- `url`
+- optional metadata
+- discovery metadata JSON fields
+
+Behavior:
+
+1. checks whether the article already exists by URL
+2. if it exists:
+   - fills missing metadata where possible
+   - updates discovery metadata
+   - updates `last_seen_at`
+3. otherwise:
+   - inserts a new row with status `discovered`
+
+Role in runtime:
+core persistence function used by both feed and sitemap ingestion.
+
+##### `get_article_by_url(conn, url: str) -> dict | None`
+Returns a single article row by URL if it exists.
+
+Role in runtime:
+used before upserting to merge discovery metadata intelligently.
+
+##### `get_pending_articles(conn, limit: int) -> list[dict]`
+Returns candidate articles for enrichment.
+
+Selection rules:
+
+- `article_text IS NULL`
+- `status IN ('discovered', 'error')`
+
+Ordering:
+newer/most relevant rows first based on publication or first-seen timing.
+
+Role in runtime:
+drives the enrichment queue.
+
+##### `mark_article_enriched(...) -> None`
+Updates an article after successful HTML fetching and extraction.
+
+Writes:
+
+- canonical URL
+- title
+- publication date
+- article text
+- text hash
+- indicator JSON
+- fetched timestamp
+- status `enriched`
+- clears previous error
+
+Role in runtime:
+final success state transition for article processing.
+
+##### `mark_article_error(...) -> None`
+Marks an article as failed during enrichment.
+
+Writes:
+
+- `fetched_at`
+- status `error`
+- error message
+
+Role in runtime:
+allows failed items to be tracked and retried later.
+
+##### `get_counts(conn) -> dict`
+Returns aggregate counts for:
+
+- total articles
+- enriched articles
+- error articles
+- discovered articles
+
+Role in runtime:
+used at the end of the run for summary logging.
+
+#### Why this module matters
+
+`db.py` defines the system of record. Without it, the pipeline would have no
+state, no deduplication, no history, and no retry behavior.
+
+---
+
+### `feeds.py`
+
+#### Responsibility
+
+`feeds.py` parses RSS/Atom feed content into structured Python objects that the
+pipeline can store in PostgreSQL.
+
+It converts raw feed bytes into:
+
+- source/site metadata
+- normalized feed item records
+
+#### Runtime role
+
+This module is used during feed ingestion after a feed URL is downloaded. It
+does not perform any HTTP requests itself. It only parses feed content and
+returns structured results to `pipeline.py`.
+
+---
+
+#### Dataclasses
+
+##### `FeedItem`
+Represents one article entry from a feed.
+
+Fields:
+
+- `url`
+- `title`
+- `summary`
+- `published_at`
+
+Role in runtime:
+each `FeedItem` becomes a candidate article to insert/update in the database.
+
+##### `FeedParseResult`
+Represents the parsed output of a full feed.
+
+Fields:
+
+- `site_url`
+- `site_title`
+- `items`
+
+Role in runtime:
+used by the pipeline to:
+
+- associate the feed with a source
+- store discovered articles
+
+---
+
+#### Functions
+
+##### `_to_datetime(struct_time_obj) -> datetime | None`
+Converts feedparser time structures into timezone-aware UTC `datetime` objects.
+
+Role in runtime:
+normalizes feed dates before database storage.
+
+##### `parse_feed(content: bytes) -> FeedParseResult`
+Parses raw feed bytes using `feedparser`.
+
+Behavior:
+
+- extracts feed-level site URL and title
+- normalizes the site URL
+- loops through feed entries
+- normalizes each entry URL
+- extracts title, summary, and publication time
+- skips entries without usable URLs
+
+Role in runtime:
+main feed parsing function called from `ingest_feeds()`.
+
+#### Why this module matters
+
+`feeds.py` separates feed parsing from orchestration and storage. This keeps
+feed-specific logic simple, reusable, and easy to test in isolation.
+
+---
+
+### `sitemaps.py`
+
+#### Responsibility
+
+`sitemaps.py` handles sitemap discovery and sitemap parsing.
+
+It supports:
+
+- reading sitemap locations from `robots.txt`
+- falling back to `/sitemap.xml`
+- parsing XML sitemap indexes
+- parsing XML URL sets
+- handling gzip-compressed sitemaps
+- extracting URL and last modification timestamps
+
+#### Runtime role
+
+This module is used in two distinct phases:
+
+1. sitemap endpoint discovery for known sources
+2. sitemap ingestion for collecting article candidate URLs
+
+It is central to broadening coverage beyond RSS/Atom feeds.
+
+---
+
+#### Dataclass
+
+##### `SitemapItem`
+Represents one URL entry found in a sitemap.
+
+Fields:
+
+- `url`
+- `lastmod_at`
+
+Role in runtime:
+each `SitemapItem` becomes a candidate article for insertion into the database.
+
+---
+
+#### Helper functions
+
+##### `_local_name(tag: str) -> str`
+Extracts the local XML tag name and ignores namespace prefixes.
+
+Example:
+turns namespaced tags like `{http://...}urlset` into `urlset`.
+
+Role in runtime:
+allows XML parsing to work across namespaced sitemap files.
+
+##### `_child_text(node: ET.Element, name: str) -> str | None`
+Returns trimmed text from a named child element if present.
+
+Role in runtime:
+used to read `<loc>` and `<lastmod>` values from sitemap XML.
+
+##### `_parse_datetime(value: str | None) -> datetime | None`
+Parses ISO-like datetime strings from sitemaps.
+
+Behavior:
+
+- accepts `Z` timezone suffix
+- returns UTC if datetime is naive
+- returns `None` on parse failure
+
+Role in runtime:
+used when storing sitemap-provided modification times.
+
+##### `_decode_sitemap_bytes(body: bytes, url: str) -> str`
+Decodes sitemap content into text.
+
+Behavior:
+
+- detects gzip by file extension or magic bytes
+- decompresses if necessary
+- decodes as UTF-8 with replacement on invalid bytes
+
+Role in runtime:
+prepares downloaded sitemap content for XML parsing.
+
+---
+
+#### Public functions
+
+##### `discover_sitemap_endpoints(http_client, base_url: str) -> list[str]`
+Discovers sitemap URLs for a given source.
+
+Behavior:
+
+1. requests `robots.txt`
+2. extracts lines starting with `Sitemap:`
+3. normalizes all discovered sitemap URLs
+4. adds fallback `<base_url>/sitemap.xml`
+5. deduplicates the final list
+
+Error handling:
+if `robots.txt` retrieval fails, it silently continues with the fallback.
+
+Role in runtime:
+used by `discover_sitemaps_for_sources()` in `pipeline.py`.
+
+##### `iter_sitemap_urls(http_client, sitemap_url: str, max_urls: int) -> list[SitemapItem]`
+Fetches and parses one sitemap endpoint and any nested sitemaps.
+
+Behavior:
+
+- starts from the provided sitemap URL
+- tracks already-seen sitemaps
+- fetches and parses sitemap XML
+- if it is a `sitemapindex`, queues nested sitemap URLs
+- if it is a `urlset`, extracts page URLs and `lastmod`
+- stops after collecting `max_urls`
+
+Important detail:
+despite the name `iter_sitemap_urls`, it returns a full list rather than a
+Python iterator.
+
+Role in runtime:
+used by `ingest_sitemaps()` to collect candidate article URLs for storage.
+
+#### Why this module matters
+
+Many websites publish more content in sitemaps than in feeds. This module is
+what expands discovery coverage beyond the limited set of recent feed entries.
+
+---
+
+### `articles.py`
+
+#### Responsibility
+
+`articles.py` extracts readable article content and metadata from raw HTML using
+`trafilatura`.
+
+It converts full page HTML into structured article extraction results.
+
+#### Runtime role
+
+This module is used during article enrichment, after a pending article URL is
+downloaded. It does not fetch pages itself; it only parses HTML and extracts the
+relevant content.
+
+---
+
+#### Dataclass
+
+##### `ArticleExtractionResult`
+Represents the parsed output from an article page.
+
+Fields:
+
+- `text`
+- `title`
+- `canonical_url`
+- `published_at`
+
+Role in runtime:
+returned to `pipeline.py`, which then validates and stores the values.
+
+---
+
+#### Functions
+
+##### `_parse_metadata_date(value: str | None) -> datetime | None`
+Parses metadata date strings into timezone-aware datetimes.
+
+Behavior:
+
+- accepts `Z` suffix
+- uses `datetime.fromisoformat()`
+- normalizes naive datetimes to UTC
+- returns `None` on parse failure
+
+Role in runtime:
+used for article publication date extraction.
+
+##### `extract_article(html: str, url: str) -> ArticleExtractionResult`
+Main article extraction function.
+
+Behavior:
+
+1. runs `trafilatura.extract_metadata()` to collect metadata
+2. runs `trafilatura.extract()` to collect the main readable text
+3. extracts:
+   - title
+   - canonical URL
+   - publication date
+4. normalizes canonical URL if present
+5. returns a structured `ArticleExtractionResult`
+
+Current extraction settings favor cleaner content:
+
+- comments excluded
+- images excluded
+- links excluded
+- `favor_precision=True`
+
+Role in runtime:
+called by `enrich_pending_articles()` for each fetched article page.
+
+#### Why this module matters
+
+This module is where raw web pages are turned into useful article records. It is
+the key transformation step between URL discovery and final text enrichment.
+
+---
+
+### `indicators.py`
+
+#### Responsibility
+
+`indicators.py` performs simple regex-based extraction of structured indicators
+from article text.
+
+Currently supported indicator types:
+
+- CVEs
+- IPv4 addresses
+- email addresses
+- common cryptographic hash lengths
+
+#### Runtime role
+
+This module runs after article text has already been extracted. It does not work
+with HTML directly; it works with the cleaned article body text.
+
+Its output is stored in the database in `indicators_json`.
+
+---
+
+#### Regex patterns
+
+##### `CVE_RE`
+Matches CVE identifiers in the format:
+
+- `CVE-YYYY-NNNN`
+- supports 4 to 7 digits in the final portion
+- case-insensitive
+
+##### `IP_RE`
+Matches IPv4 addresses.
+
+##### `EMAIL_RE`
+Matches email addresses.
+
+##### `HASH_RE`
+Matches hexadecimal strings of common lengths:
+
+- 32 chars
+- 40 chars
+- 64 chars
+
+These correspond roughly to common MD5, SHA-1, and SHA-256 representations.
+
+---
+
+#### Functions
+
+##### `extract_indicators(text: str) -> dict`
+Extracts and returns structured indicator lists from article text.
+
+Behavior:
+
+- returns empty lists for empty input
+- finds all regex matches
+- deduplicates values using `set`
+- sorts results
+- uppercases CVE values for consistency
+
+Return shape:
+
+```json
+{
+  "cves": [],
+  "ips": [],
+  "emails": [],
+  "hashes": []
+}
