@@ -1,10 +1,16 @@
 import gzip
+import logging
+import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 from .utils import normalize_url
+
+logger = logging.getLogger(__name__)
+
+PLAIN_URL_RE = re.compile(r"https?://.*?(?=https?://|$)", re.IGNORECASE)
 
 
 @dataclass
@@ -48,6 +54,24 @@ def _decode_sitemap_bytes(body: bytes, url: str) -> str:
     return body.decode("utf-8", errors="replace")
 
 
+def _extract_plaintext_urls(text: str) -> list[str]:
+    found: list[str] = []
+
+    for match in PLAIN_URL_RE.finditer(text):
+        candidate = normalize_url(match.group(0).strip())
+        if candidate:
+            found.append(candidate)
+
+    return list(dict.fromkeys(found))
+
+
+def _looks_like_sitemap_url(url: str) -> bool:
+    path = urlparse(url).path.lower()
+    return path.endswith(".xml") or path.endswith(".xml.gz") or path.endswith(
+        ".gz"
+    )
+
+
 def discover_sitemap_endpoints(http_client, base_url: str) -> list[str]:
     found: list[str] = []
 
@@ -88,8 +112,36 @@ def iter_sitemap_urls(
         try:
             body = http_client.get_bytes(current)
             xml_text = _decode_sitemap_bytes(body, current)
+        except Exception as exc:
+            logger.warning("Failed to fetch sitemap %s: %s", current, exc)
+            continue
+
+        try:
             root = ET.fromstring(xml_text)
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "XML parse failed for sitemap %s, falling back to raw URL "
+                "extraction: %s",
+                current,
+                exc,
+            )
+
+            fallback_urls = _extract_plaintext_urls(xml_text)
+
+            for extracted_url in fallback_urls:
+                if _looks_like_sitemap_url(extracted_url):
+                    if extracted_url not in seen_sitemaps:
+                        pending.append(extracted_url)
+                else:
+                    results.append(
+                        SitemapItem(
+                            url=extracted_url,
+                            lastmod_at=None,
+                        )
+                    )
+                    if len(results) >= max_urls:
+                        break
+
             continue
 
         root_name = _local_name(root.tag)
@@ -130,5 +182,29 @@ def iter_sitemap_urls(
 
                 if len(results) >= max_urls:
                     break
+
+        else:
+            logger.warning(
+                "Unexpected sitemap root '%s' for %s, falling back to raw URL "
+                "extraction",
+                root_name,
+                current,
+            )
+
+            fallback_urls = _extract_plaintext_urls(xml_text)
+
+            for extracted_url in fallback_urls:
+                if _looks_like_sitemap_url(extracted_url):
+                    if extracted_url not in seen_sitemaps:
+                        pending.append(extracted_url)
+                else:
+                    results.append(
+                        SitemapItem(
+                            url=extracted_url,
+                            lastmod_at=None,
+                        )
+                    )
+                    if len(results) >= max_urls:
+                        break
 
     return results
