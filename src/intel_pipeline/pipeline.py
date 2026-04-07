@@ -123,11 +123,6 @@ def ingest_feeds(conn, http_client: HttpClient) -> None:
             saved = 0
 
             for item in parsed.items:
-                source = _ensure_source(
-                    conn,
-                    url=item.url,
-                    name=parsed.site_title,
-                )
                 if not _is_same_source_domain(item.url, source_domain):
                     logger.warning(
                         "Skipping off-domain feed item: feed=%s item=%s",
@@ -140,17 +135,17 @@ def ingest_feeds(conn, http_client: HttpClient) -> None:
                 if endpoint_source_id is None:
                     source = _ensure_source(
                     conn,
-                    url=parsed.site_url,
-                    name=parsed.site_title,
-                )
-                endpoint_source_id =source ["id"]
-                source_domain = source ["domain"]
-                upsert_endpoint(
-                    conn,
-                    endpoint_type="feed",
-                    url=endpoint["url"],
-                    source_id=endpoint_source_id,
-                )
+                        url=item.url,
+                        name=parsed.site_title,
+                    )
+                    endpoint_source_id = source["id"]
+                    source_domain = source["domain"]
+                    upsert_endpoint(
+                        conn,
+                        endpoint_type="feed",
+                        url=endpoint["url"],
+                        source_id=endpoint_source_id,
+                    )
 
                 assert endpoint_source_id is not None
                 existing = get_article_by_url(conn, item.url)

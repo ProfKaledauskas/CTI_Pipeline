@@ -285,7 +285,14 @@ def get_pending_articles(conn: psycopg.Connection, limit: int) -> list[dict]:
     SELECT *
     FROM articles
     WHERE article_text IS NULL
-      AND status IN ('discovered', 'error')
+      AND (
+          status = 'discovered'
+          OR (
+              status = 'error'
+              AND COALESCE(error, '') NOT LIKE 'HTTP 404%'
+              AND COALESCE(error, '') NOT LIKE 'HTTP 410%'
+            )
+        )
     ORDER BY COALESCE(published_at, first_seen_at) DESC NULLS LAST, id DESC
     LIMIT %s
     """

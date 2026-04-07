@@ -86,7 +86,7 @@ def _looks_like_sitemap_url(url: str) -> bool:
     
 def _looks_like_plaintext_url_sitemap(url: str) -> bool:
     path = urlparse(url).path.lower()
-    return path.endswith(".txt") or path.endswith(".gz") or path.endswith("txt.gz")
+    return path.endswith(".txt") or path.endswith("txt.gz")
 
 def _is_allowed_domain(url: str, allowed_domain: str) -> bool:
     return bool(url) and domain_from_url(url) == allowed_domain

@@ -45,8 +45,8 @@ BLOCKED_PATH_MARKERS = {
     "/search",
     "/feed",
     "/feeds/",
-    "/forum/",
-    "/forums/"
+    "/forums/",
+    "/glossary/",
 }
 
 
