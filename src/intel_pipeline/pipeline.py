@@ -45,6 +45,10 @@ from .utils import (
 
 logger = logging.getLogger(__name__)
 
+def _is_same_source_domain(url: str, source_domain: str | None ) -> bool:
+    if not source_domain:
+        return True
+    return domain_from_url(url) == source_domain
 
 def _merge_json_list(existing_json: str | None, new_value: str) -> str:
     values = set(json_load_list(existing_json))
@@ -98,7 +102,8 @@ def ingest_feeds(conn, http_client: HttpClient) -> None:
             parsed = parse_feed(content)
 
             endpoint_source_id = endpoint["source_id"]
-
+            source_domain: str | None = None    
+            
             if parsed.site_url:
                 source = _ensure_source(
                     conn,
@@ -106,6 +111,7 @@ def ingest_feeds(conn, http_client: HttpClient) -> None:
                     name=parsed.site_title,
                 )
                 endpoint_source_id = source["id"]
+                source_domain = source["domain"]
                 upsert_endpoint(
                     conn,
                     endpoint_type="feed",
@@ -121,16 +127,31 @@ def ingest_feeds(conn, http_client: HttpClient) -> None:
                     url=item.url,
                     name=parsed.site_title,
                 )
-
-                if endpoint_source_id is None:
-                    endpoint_source_id = source["id"]
-                    upsert_endpoint(
-                        conn,
-                        endpoint_type="feed",
-                        url=endpoint["url"],
-                        source_id=endpoint_source_id,
+                if not _is_same_source_domain(item.url, source_domain):
+                    logger.warning(
+                        "Skipping off-domain feed item: feed=%s item=%s",
+                        endpoint["url"],
+                        item.url,
                     )
+                    continue
+                
+                
+                if endpoint_source_id is None:
+                    source = _ensure_source(
+                    conn,
+                    url=parsed.site_url,
+                    name=parsed.site_title,
+                )
+                endpoint_source_id =source ["id"]
+                source_domain = source_domain ["domain"]
+                upsert_endpoint(
+                    conn,
+                    endpoint_type="feed",
+                    url=endpoint["url"],
+                    source_id=endpoint_source_id,
+                )
 
+                assert endpoint_source_id is not None
                 existing = get_article_by_url(conn, item.url)
 
                 discovered_via_json = _merge_json_list(
@@ -144,7 +165,7 @@ def ingest_feeds(conn, http_client: HttpClient) -> None:
 
                 upsert_article(
                     conn,
-                    source_id=source["id"],
+                    source_id=endpoint_source_id,
                     url=item.url,
                     title=item.title,
                     summary=item.summary,

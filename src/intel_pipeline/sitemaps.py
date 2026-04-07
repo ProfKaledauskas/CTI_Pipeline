@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from urllib.parse import urljoin, urlparse
 
 from .utils import normalize_url
+from .utils import domain_from_url
 
 logger = logging.getLogger(__name__)
 
@@ -71,9 +72,12 @@ def _looks_like_sitemap_url(url: str) -> bool:
         ".gz"
     )
 
+def _is_allowed_domain(url: str, allowed_domain: str) -> bool:
+    return bool(url) and domain_from_url(url) == allowed_domain
 
 def discover_sitemap_endpoints(http_client, base_url: str) -> list[str]:
     found: list[str] = []
+    allowed_domain = domain_from_url(base_url)
 
     robots_url = f"{base_url.rstrip('/')}/robots.txt"
     try:
@@ -81,13 +85,17 @@ def discover_sitemap_endpoints(http_client, base_url: str) -> list[str]:
         for line in robots_text.splitlines():
             if line.lower().startswith("sitemap:"):
                 sitemap_url = line.split(":", 1)[1].strip()
-                if sitemap_url:
-                    found.append(normalize_url(sitemap_url))
+                normalized = normalize_url(sitemap_url)
+                if normalized and _is_allowed_domain(
+                    normalized,
+                    allowed_domain,
+                ):
+                    found.append(normalized)
     except Exception:
         pass
 
     fallback = normalize_url(f"{base_url.rstrip('/')}/sitemap.xml")
-    if fallback:
+    if fallback and _is_allowed_domain(fallback, allowed_domain):
         found.append(fallback)
 
     return list(dict.fromkeys(found))
@@ -101,6 +109,7 @@ def iter_sitemap_urls(
     results: list[SitemapItem] = []
     pending: list[str] = [normalize_url(sitemap_url)]
     seen_sitemaps: set[str] = set()
+    allowed_domain = domain_from_url(sitemap_url)
 
     while pending and len(results) < max_urls:
         current = pending.pop(0)
@@ -129,6 +138,9 @@ def iter_sitemap_urls(
             fallback_urls = _extract_plaintext_urls(xml_text)
 
             for extracted_url in fallback_urls:
+                if not _is_allowed_domain(extracted_url, allowed_domain):
+                    continue
+                
                 if _looks_like_sitemap_url(extracted_url):
                     if extracted_url not in seen_sitemaps:
                         pending.append(extracted_url)
@@ -156,7 +168,11 @@ def iter_sitemap_urls(
                     continue
 
                 nested = normalize_url(urljoin(current, loc))
-                if nested and nested not in seen_sitemaps:
+                if (
+                    nested 
+                    and _is_allowed_domain(nested, allowed_domain)
+                    and nested not in seen_sitemaps
+                ):
                     pending.append(nested)
 
         elif root_name == "urlset":
@@ -169,7 +185,10 @@ def iter_sitemap_urls(
                     continue
 
                 normalized = normalize_url(urljoin(current, loc))
-                if not normalized:
+                if (
+                    not normalized
+                    or not _is_allowed_domain(normalized, allowed_domain)
+                ):
                     continue
 
                 lastmod_at = _parse_datetime(_child_text(node, "lastmod"))
@@ -194,6 +213,9 @@ def iter_sitemap_urls(
             fallback_urls = _extract_plaintext_urls(xml_text)
 
             for extracted_url in fallback_urls:
+                if not _is_allowed_domain (extracted_url, allowed_domain):
+                    continue
+                
                 if _looks_like_sitemap_url(extracted_url):
                     if extracted_url not in seen_sitemaps:
                         pending.append(extracted_url)
