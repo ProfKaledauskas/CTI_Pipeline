@@ -143,7 +143,7 @@ def ingest_feeds(conn, http_client: HttpClient) -> None:
                     name=parsed.site_title,
                 )
                 endpoint_source_id =source ["id"]
-                source_domain = source_domain ["domain"]
+                source_domain = source ["domain"]
                 upsert_endpoint(
                     conn,
                     endpoint_type="feed",
