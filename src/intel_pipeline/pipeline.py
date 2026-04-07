@@ -7,6 +7,7 @@ from .config import (
     ENRICH_LIMIT_PER_RUN,
     FEED_FILE,
     IMPERSONATE,
+    MAX_PLAINTEXT_URLS_PER_SITEMAP,
     MAX_SITEMAP_URLS_PER_SOURCE,
     MIN_ARTICLE_LENGTH,
     REQUEST_TIMEOUT,
@@ -238,6 +239,7 @@ def ingest_sitemaps(conn, http_client: HttpClient) -> None:
                 http_client,
                 endpoint["url"],
                 MAX_SITEMAP_URLS_PER_SOURCE,
+                MAX_PLAINTEXT_URLS_PER_SITEMAP,
             )
 
             saved = 0
