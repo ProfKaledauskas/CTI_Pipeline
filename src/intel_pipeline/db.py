@@ -295,8 +295,8 @@ def get_pending_articles(conn: psycopg.Connection, limit: int) -> list[dict]:
           status = 'discovered'
           OR (
               status = 'error'
-              AND COALESCE(error, '') NOT LIKE 'HTTP 404%'
-              AND COALESCE(error, '') NOT LIKE 'HTTP 410%'
+              AND COALESCE(error, '') NOT LIKE %s
+              AND COALESCE(error, '') NOT LIKE %s
             )
         )
     ORDER BY COALESCE(published_at, first_seen_at) DESC NULLS LAST, id DESC
@@ -304,7 +304,7 @@ def get_pending_articles(conn: psycopg.Connection, limit: int) -> list[dict]:
     """
 
     with conn.cursor() as cur:
-        cur.execute(query, (limit,))
+        cur.execute(query, ("HTTP 404%", "HTTP 410%",limit))
         rows = cur.fetchall()
 
     return rows
