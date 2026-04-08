@@ -1,3 +1,6 @@
 https://feeds.feedburner.com/krebsonsecurity
 https://feeds.feedburner.com/TheHackersNews
 https://www.bleepingcomputer.com/feed/
+https://thecyberexpress.com/feed/
+https://www.techzine.eu/feed/
+https://www.theregister.com/headlines.atom

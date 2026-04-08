@@ -49,7 +49,14 @@ logger = logging.getLogger(__name__)
 
 
 def _is_same_source_domain(url: str, source_domain: str | None) -> bool:
-    return bool(source_domain) and domain_from_url(url) == source_domain
+    if not source_domain:
+        return False
+
+    candidate_domain = domain_from_url(url)
+    return(
+        candidate_domain == source_domain
+        or candidate_domain.endswith(f".{source_domain}")
+    )
 
 
 def _merge_json_list(existing_json: str | None, new_value: str) -> str:
