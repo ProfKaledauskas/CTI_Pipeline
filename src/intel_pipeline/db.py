@@ -72,6 +72,12 @@ def init_db(conn: psycopg.Connection) -> None:
     with conn.cursor() as cur:
         cur.execute(sql)
     conn.commit()
+    
+def get_source_by_id(conn: psycopg.Connection, source_id: int) -> dict | None:
+    with conn.cursor() as cur:
+        cur.execute("SELECT * FROM sources WHERE id = %s", (source_id,))
+        row = cur.fetchone()
+    return row
 
 
 def upsert_source(

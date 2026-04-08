@@ -1,3 +1,4 @@
+from collections import Counter
 import logging
 import time
 
@@ -46,10 +47,10 @@ from .utils import (
 
 logger = logging.getLogger(__name__)
 
-def _is_same_source_domain(url: str, source_domain: str | None ) -> bool:
-    if not source_domain:
-        return True
-    return domain_from_url(url) == source_domain
+
+def _is_same_source_domain(url: str, source_domain: str | None) -> bool:
+    return bool(source_domain) and domain_from_url(url) == source_domain
+
 
 def _merge_json_list(existing_json: str | None, new_value: str) -> str:
     values = set(json_load_list(existing_json))
@@ -68,6 +69,37 @@ def _ensure_source(conn, url: str, name: str | None = None) -> dict:
         base_url=base_url,
         name=source_name,
     )
+
+
+def _choose_feed_source_url(endpoint_url: str, parsed) -> str:
+    endpoint_domain = domain_from_url(endpoint_url)
+    parsed_site_url = normalize_url(parsed.site_url or "")
+    parsed_site_domain = (
+        domain_from_url(parsed_site_url) if parsed_site_url else ""
+    )
+
+    item_domains = Counter(
+        domain_from_url(item.url) for item in parsed.items if item.url
+    )
+
+    if parsed_site_url and (
+        parsed_site_domain == endpoint_domain
+        or parsed_site_domain in item_domains
+    ):
+        return parsed_site_url
+
+    if parsed_site_url:
+        logger.warning(
+            "Ignoring off-domain feed site_url: feed=%s site_url=%s",
+            endpoint_url,
+            parsed_site_url,
+        )
+
+    if item_domains:
+        best_domain, _ = item_domains.most_common(1)[0]
+        return f"https://{best_domain}"
+
+    return base_url_from_url(endpoint_url)
 
 
 def register_feed_endpoints(conn) -> None:
@@ -102,23 +134,21 @@ def ingest_feeds(conn, http_client: HttpClient) -> None:
             content = http_client.get_bytes(endpoint["url"])
             parsed = parse_feed(content)
 
-            endpoint_source_id = endpoint["source_id"]
-            source_domain: str | None = None    
-            
-            if parsed.site_url:
-                source = _ensure_source(
-                    conn,
-                    url=parsed.site_url,
-                    name=parsed.site_title,
-                )
-                endpoint_source_id = source["id"]
-                source_domain = source["domain"]
-                upsert_endpoint(
-                    conn,
-                    endpoint_type="feed",
-                    url=endpoint["url"],
-                    source_id=endpoint_source_id,
-                )
+            source_url = _choose_feed_source_url(endpoint["url"], parsed)
+            source = _ensure_source(
+                conn,
+                url=source_url,
+                name=parsed.site_title or domain_from_url(source_url),
+            )
+            endpoint_source_id = source["id"]
+            source_domain = source["domain"]
+
+            upsert_endpoint(
+                conn,
+                endpoint_type="feed",
+                url=endpoint["url"],
+                source_id=endpoint_source_id,
+            )
 
             saved = 0
 
@@ -130,24 +160,7 @@ def ingest_feeds(conn, http_client: HttpClient) -> None:
                         item.url,
                     )
                     continue
-                
-                
-                if endpoint_source_id is None:
-                    source = _ensure_source(
-                    conn,
-                        url=item.url,
-                        name=parsed.site_title,
-                    )
-                    endpoint_source_id = source["id"]
-                    source_domain = source["domain"]
-                    upsert_endpoint(
-                        conn,
-                        endpoint_type="feed",
-                        url=endpoint["url"],
-                        source_id=endpoint_source_id,
-                    )
 
-                assert endpoint_source_id is not None
                 existing = get_article_by_url(conn, item.url)
 
                 discovered_via_json = _merge_json_list(
