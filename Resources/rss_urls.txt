@@ -1,21 +1,22 @@
-https://thecyberexpress.com/feed/
-https://www.techzine.eu/feed/
-https://krebsonsecurity.com/feed/
-https://feeds.feedburner.com/TheHackersNews
-https://www.theregister.com/headlines.atom
-https://www.securityweek.com/feed/
-https://www.bleepingcomputer.com/feed/
-https://hackread.com/feed/
-https://cyberscoop.com/feed/
-https://securelist.com/feed/
-https://gizmodo.com/feed
-https://cybersecuritynews.com/feed/
-https://www.itsecuritynews.info/feed/
-https://thecyberwire.com/feeds/rss.xml
-https://cisomag.com/feed/
-https://www.microsoft.com/en-us/security/blog/feed/
-https://www.theguardian.com/europe/rss
-https://www.schneier.com/feed/
-https://www.paloaltonetworks.com/blog/feed/
-https://www.levelblue.com/blogs/levelblue-blog/rss.xml
-https://kyivindependent.com/news-archive/rss/
+https://thecyberexpress.com/ | https://thecyberexpress.com/feed/
+https://www.techzine.eu/ | https://www.techzine.eu/feed/
+https://osint-news.com/ | https://osint-news.com/feed/
+https://krebsonsecurity.com/ | https://krebsonsecurity.com/feed/
+https://thehackernews.com/ | https://feeds.feedburner.com/TheHackersNews
+https://www.theregister.com/ | https://www.theregister.com/headlines.atom
+https://www.securityweek.com/ | https://www.securityweek.com/feed/
+https://www.bleepingcomputer.com/ | https://www.bleepingcomputer.com/feed/
+https://hackread.com/ | https://hackread.com/feed/
+https://cyberscoop.com/ | https://cyberscoop.com/feed/
+https://securelist.com/ | https://securelist.com/feed/
+https://gizmodo.com/ | https://gizmodo.com/feed
+https://cybersecuritynews.com/ | https://cybersecuritynews.com/feed/
+https://www.itsecuritynews.info/ | https://www.itsecuritynews.info/feed/
+https://thecyberwire.com/ | https://thecyberwire.com/feeds/rss.xml
+https://cisomag.com/ | https://cisomag.com/feed/
+https://www.microsoft.com/en-us/security/blog/ | https://www.microsoft.com/en-us/security/blog/feed/
+https://www.theguardian.com/europe | https://www.theguardian.com/europe/rss
+https://www.schneier.com/ | https://www.schneier.com/feed/
+https://www.paloaltonetworks.com/blog/ | https://www.paloaltonetworks.com/blog/feed/
+https://levelblue.com/blogs | https://www.levelblue.com/blogs/levelblue-blog/rss.xml
+https://kyivindependent.com/ | https://kyivindependent.com/news-archive/rss/
