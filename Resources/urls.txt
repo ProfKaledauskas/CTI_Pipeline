@@ -48,3 +48,7 @@ https://insecureweb.com/data-breach-tracker/ | SSL certificate verification fail
 https://cip.gov.ua/en | 403 Forbidden
 https://hackmanac.com/ | 403 Forbidden
 https://cybernews.com/ | 403 Forbidden
+
+[REDDIT FEED]
+https://www.reddit.com/r/Intelligence/
+https://www.reddit.com/r/cybersecurity/

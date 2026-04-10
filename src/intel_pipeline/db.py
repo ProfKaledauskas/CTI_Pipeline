@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime, timedelta, timezone
 
 import psycopg
 from psycopg.rows import dict_row
@@ -67,6 +68,12 @@ def init_db(conn: psycopg.Connection) -> None:
 
     CREATE INDEX IF NOT EXISTS idx_articles_published_at
         ON articles(published_at);
+        
+    ALTER TABLE sources
+    ADD COLUMN IF NOT EXISTS last_sitemap_discovery_at TIMESTAMPTZ;
+
+    ALTER TABLE sources
+    ADD COLUMN IF NOT EXISTS last_sitemap_discovery_error TEXT;
     """
 
     with conn.cursor() as cur:
@@ -111,6 +118,120 @@ def list_sources(conn: psycopg.Connection) -> list[dict]:
         rows = cur.fetchall()
     return rows
 
+def list_sources_due_for_sitemap_discovery(
+    conn: psycopg.Connection,
+    interval_seconds: int,
+) -> list[dict]:
+    if interval_seconds <= 0:
+        query = """
+        SELECT *
+        FROM sources
+        ORDER BY domain
+        """
+        params = ()
+    else:
+        cutoff = datetime.now(timezone.utc) - timedelta(seconds=interval_seconds)
+        query = """
+        SELECT *
+        FROM sources
+        WHERE last_sitemap_discovery_at IS NULL
+           OR last_sitemap_discovery_at <= %s
+        ORDER BY last_sitemap_discovery_at NULLS FIRST, domain
+        """
+        params = (cutoff,)
+
+    with conn.cursor() as cur:
+        cur.execute(query, params)
+        rows = cur.fetchall()
+
+    return rows
+
+
+def mark_source_sitemap_discovery_success(
+    conn: psycopg.Connection,
+    source_id: int,
+) -> None:
+    query = """
+    UPDATE sources
+    SET last_sitemap_discovery_at = NOW(),
+        last_sitemap_discovery_error = NULL,
+        updated_at = NOW()
+    WHERE id = %s
+    """
+
+    with conn.cursor() as cur:
+        cur.execute(query, (source_id,))
+    conn.commit()
+
+
+def mark_source_sitemap_discovery_error(
+    conn: psycopg.Connection,
+    source_id: int,
+    error: str,
+) -> None:
+    query = """
+    UPDATE sources
+    SET last_sitemap_discovery_at = NOW(),
+        last_sitemap_discovery_error = %s,
+        updated_at = NOW()
+    WHERE id = %s
+    """
+
+    with conn.cursor() as cur:
+        cur.execute(query, (error[:2000], source_id))
+    conn.commit()
+
+
+def list_endpoints_due(
+    conn: psycopg.Connection,
+    endpoint_type: str,
+    interval_seconds: int,
+) -> list[dict]:
+    if interval_seconds <= 0:
+        query = """
+        SELECT *
+        FROM discovery_endpoints
+        WHERE endpoint_type = %s
+        ORDER BY id
+        """
+        params = (endpoint_type,)
+    else:
+        cutoff = datetime.now(timezone.utc) - timedelta(seconds=interval_seconds)
+        query = """
+        SELECT *
+        FROM discovery_endpoints
+        WHERE endpoint_type = %s
+          AND (
+              last_checked_at IS NULL
+              OR last_checked_at <= %s
+          )
+        ORDER BY last_checked_at NULLS FIRST, id
+        """
+        params = (endpoint_type, cutoff)
+
+    with conn.cursor() as cur:
+        cur.execute(query, params)
+        rows = cur.fetchall()
+
+    return rows
+
+def mark_article_filtered(
+    conn: psycopg.Connection,
+    *,
+    article_id: int,
+    reason: str,
+) -> None:
+    query = """
+    UPDATE articles
+    SET fetched_at = NOW(),
+        status = 'error',
+        error = %s
+    WHERE id = %s
+    """
+
+    with conn.cursor() as cur:
+        cur.execute(query, (f"FILTERED: {reason}"[:3000], article_id))
+    conn.commit()
 
 def upsert_endpoint(
     conn: psycopg.Connection,
@@ -297,6 +418,7 @@ def get_pending_articles(conn: psycopg.Connection, limit: int) -> list[dict]:
               status = 'error'
               AND COALESCE(error, '') NOT LIKE %s
               AND COALESCE(error, '') NOT LIKE %s
+              AND COALESCE(error, '') NOT LIKE %s
             )
         )
     ORDER BY COALESCE(published_at, first_seen_at) DESC NULLS LAST, id DESC
@@ -304,7 +426,15 @@ def get_pending_articles(conn: psycopg.Connection, limit: int) -> list[dict]:
     """
 
     with conn.cursor() as cur:
-        cur.execute(query, ("HTTP 404%", "HTTP 410%",limit))
+        cur.execute(
+            query,
+            (
+                "HTTP 404%",
+                "HTTP 410%",
+                "FILTERED:%",
+                limit,
+            ),
+        )
         rows = cur.fetchall()
 
     return rows

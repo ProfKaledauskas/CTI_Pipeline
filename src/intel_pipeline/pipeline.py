@@ -5,12 +5,15 @@ from .articles import extract_article
 from .config import (
     DATABASE_DSN,
     ENRICH_LIMIT_PER_RUN,
+    FEED_FETCH_INTERVAL_SECONDS,
     FEED_FILE,
     IMPERSONATE,
     MAX_PLAINTEXT_URLS_PER_SITEMAP,
     MAX_SITEMAP_URLS_PER_SOURCE,
     MIN_ARTICLE_LENGTH,
     REQUEST_TIMEOUT,
+    SITEMAP_DISCOVERY_INTERVAL_SECONDS,
+    SITEMAP_FETCH_INTERVAL_SECONDS,
     MIN_SECONDS_BETWEEN_REQUESTS_PER_DOMAIN,
 )
 from .db import (
@@ -18,19 +21,24 @@ from .db import (
     get_connection,
     get_counts,
     get_pending_articles,
+    get_source_by_id,
     init_db,
-    list_endpoints,
-    list_sources,
+    list_endpoints_due,
+    list_sources_due_for_sitemap_discovery,
     mark_article_enriched,
     mark_article_error,
+    mark_article_filtered,
     mark_endpoint_error,
     mark_endpoint_success,
+    mark_source_sitemap_discovery_error,
+    mark_source_sitemap_discovery_success,
     upsert_article,
     upsert_endpoint,
     upsert_source,
 )
 from .feeds import parse_feed
 from .indicators import extract_indicators
+from .relevance import article_filter_reason, sitemap_filter_reason
 from .sitemaps import discover_sitemap_endpoints, iter_sitemap_urls
 from .utils import (
     HttpClient,
@@ -131,7 +139,12 @@ def register_feed_endpoints(conn) -> None:
 
 
 def ingest_feeds(conn, http_client: HttpClient) -> None:
-    endpoints = list_endpoints(conn, "feed")
+    endpoints = list_endpoints_due(
+        conn,
+        "feed",
+        FEED_FETCH_INTERVAL_SECONDS,
+    )
+    logger.info("Due feed endpoints: %s", len(endpoints))
 
     for endpoint in endpoints:
         logger.info("Fetching feed: %s", endpoint["url"])
@@ -157,6 +170,7 @@ def ingest_feeds(conn, http_client: HttpClient) -> None:
             )
 
             saved = 0
+            skipped_irrelevant = 0
 
             for item in parsed.items:
                 if not _is_same_source_domain(item.url, source_domain):
@@ -165,6 +179,16 @@ def ingest_feeds(conn, http_client: HttpClient) -> None:
                         endpoint["url"],
                         item.url,
                     )
+                    continue
+
+                filter_reason = article_filter_reason(
+                    item.url,
+                    item.title,
+                    item.summary,
+                    source_domain,
+                )
+                if filter_reason:
+                    skipped_irrelevant += 1
                     continue
 
                 existing = get_article_by_url(conn, item.url)
@@ -193,10 +217,11 @@ def ingest_feeds(conn, http_client: HttpClient) -> None:
 
             mark_endpoint_success(conn, endpoint["id"])
             logger.info(
-                "Feed done: %s | parsed=%s | saved=%s",
+                "Feed done: %s | parsed=%s | saved=%s | skipped=%s",
                 endpoint["url"],
                 len(parsed.items),
                 saved,
+                skipped_irrelevant,
             )
 
         except Exception as exc:
@@ -205,7 +230,11 @@ def ingest_feeds(conn, http_client: HttpClient) -> None:
 
 
 def discover_sitemaps_for_sources(conn, http_client: HttpClient) -> None:
-    sources = list_sources(conn)
+    sources = list_sources_due_for_sitemap_discovery(
+        conn,
+        SITEMAP_DISCOVERY_INTERVAL_SECONDS,
+    )
+    logger.info("Sources due for sitemap discovery: %s", len(sources))
 
     for source in sources:
         logger.info("Discovering sitemaps for source: %s", source["domain"])
@@ -216,21 +245,38 @@ def discover_sitemaps_for_sources(conn, http_client: HttpClient) -> None:
                 source["base_url"],
             )
 
+            kept = 0
+            skipped = 0
+
             for sitemap_url in sitemap_urls:
+                filter_reason = sitemap_filter_reason(
+                    sitemap_url,
+                    source["domain"],
+                )
+                if filter_reason:
+                    skipped += 1
+                    continue
+
                 upsert_endpoint(
                     conn,
                     endpoint_type="sitemap",
                     url=sitemap_url,
                     source_id=source["id"],
                 )
+                kept += 1
 
+            mark_source_sitemap_discovery_success(conn, source["id"])
             logger.info(
-                "Sitemap discovery complete: %s | found=%s",
+                "Sitemap discovery complete: %s | found=%s | kept=%s | "
+                "skipped=%s",
                 source["domain"],
                 len(sitemap_urls),
+                kept,
+                skipped,
             )
 
         except Exception as exc:
+            mark_source_sitemap_discovery_error(conn, source["id"], str(exc))
             logger.exception(
                 "Sitemap discovery failed for %s: %s",
                 source["domain"],
@@ -238,7 +284,12 @@ def discover_sitemaps_for_sources(conn, http_client: HttpClient) -> None:
             )
 
 def ingest_sitemaps(conn, http_client: HttpClient) -> None:
-    endpoints = list_endpoints(conn, "sitemap")
+    endpoints = list_endpoints_due(
+        conn,
+        "sitemap",
+        SITEMAP_FETCH_INTERVAL_SECONDS,
+    )
+    logger.info("Due sitemap endpoints: %s", len(endpoints))
 
     for endpoint in endpoints:
         logger.info("Fetching sitemap: %s", endpoint["url"])
@@ -252,15 +303,38 @@ def ingest_sitemaps(conn, http_client: HttpClient) -> None:
             )
 
             saved = 0
+            skipped_irrelevant = 0
+
+            endpoint_source = (
+                get_source_by_id(conn, endpoint["source_id"])
+                if endpoint["source_id"] is not None
+                else None
+            )
+            source_domain = (
+                endpoint_source["domain"]
+                if endpoint_source
+                else domain_from_url(endpoint["url"])
+            )
 
             for item in items:
                 if not is_probably_content_url(item.url):
+                    continue
+
+                filter_reason = article_filter_reason(
+                    item.url,
+                    None,
+                    None,
+                    source_domain,
+                )
+                if filter_reason:
+                    skipped_irrelevant += 1
                     continue
 
                 source_id = endpoint["source_id"]
                 if source_id is None:
                     source = _ensure_source(conn, item.url)
                     source_id = source["id"]
+                    source_domain = source["domain"]
                     upsert_endpoint(
                         conn,
                         endpoint_type="sitemap",
@@ -294,22 +368,57 @@ def ingest_sitemaps(conn, http_client: HttpClient) -> None:
 
             mark_endpoint_success(conn, endpoint["id"])
             logger.info(
-                "Sitemap done: %s | parsed=%s | saved=%s",
+                "Sitemap done: %s | parsed=%s | saved=%s | skipped=%s",
                 endpoint["url"],
                 len(items),
                 saved,
+                skipped_irrelevant,
             )
 
         except Exception as exc:
             mark_endpoint_error(conn, endpoint["id"], str(exc))
             logger.exception("Sitemap failed: %s", endpoint["url"])
 
-
 def enrich_pending_articles(conn, http_client: HttpClient) -> None:
     pending_articles = get_pending_articles(conn, ENRICH_LIMIT_PER_RUN)
     logger.info("Pending articles for enrichment: %s", len(pending_articles))
 
+    source_domain_cache: dict[int, str] = {}
+
     for article in pending_articles:
+        source_domain = domain_from_url(article["url"])
+
+        if article["source_id"] is not None:
+            cached = source_domain_cache.get(article["source_id"])
+            if cached is None:
+                source = get_source_by_id(conn, article["source_id"])
+                if source:
+                    cached = source["domain"]
+                    source_domain_cache[article["source_id"]] = cached
+
+            if cached:
+                source_domain = cached
+
+        filter_reason = article_filter_reason(
+            article["url"],
+            article["title"],
+            article["summary"],
+            source_domain,
+        )
+        if filter_reason:
+            mark_article_filtered(
+                conn,
+                article_id=article["id"],
+                reason=filter_reason,
+            )
+            logger.info(
+                "Filtered article id=%s | url=%s | reason=%s",
+                article["id"],
+                article["url"],
+                filter_reason,
+            )
+            continue
+
         logger.info("Enriching: %s", article["url"])
 
         try:
@@ -346,7 +455,6 @@ def enrich_pending_articles(conn, http_client: HttpClient) -> None:
             )
             logger.exception("Enrichment failed: %s", article["url"])
 
-
 def run_pipeline() -> None:
     conn = get_connection(DATABASE_DSN)
 
@@ -358,7 +466,7 @@ def run_pipeline() -> None:
             impersonate=IMPERSONATE,
             min_seconds_between_requests_per_domain = (
                 MIN_SECONDS_BETWEEN_REQUESTS_PER_DOMAIN
-                )
+            )
         )
 
         register_feed_endpoints(conn)
