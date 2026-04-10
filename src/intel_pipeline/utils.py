@@ -144,7 +144,12 @@ def json_load_list(value: str | None) -> list[str]:
 
 
 class HttpClient:
-    def __init__(self, timeout: int, impersonate: str) -> None:
+    def __init__(
+        self,
+        timeout: int,
+        impersonate: str,
+        min_seconds_between_requests_per_domain: float = 0.0,
+    ) -> None:
         self.timeout = timeout
         self.impersonate = impersonate
         self.session = requests.Session()
