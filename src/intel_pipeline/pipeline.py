@@ -1,6 +1,5 @@
 from collections import Counter
 import logging
-import time
 
 from .articles import extract_article
 from .config import (
@@ -12,7 +11,7 @@ from .config import (
     MAX_SITEMAP_URLS_PER_SOURCE,
     MIN_ARTICLE_LENGTH,
     REQUEST_TIMEOUT,
-    SLEEP_SECONDS,
+    MIN_SECONDS_BETWEEN_REQUESTS_PER_DOMAIN,
 )
 from .db import (
     get_article_by_url,
@@ -204,8 +203,6 @@ def ingest_feeds(conn, http_client: HttpClient) -> None:
             mark_endpoint_error(conn, endpoint["id"], str(exc))
             logger.exception("Feed failed: %s", endpoint["url"])
 
-        time.sleep(SLEEP_SECONDS)
-
 
 def discover_sitemaps_for_sources(conn, http_client: HttpClient) -> None:
     sources = list_sources(conn)
@@ -239,9 +236,6 @@ def discover_sitemaps_for_sources(conn, http_client: HttpClient) -> None:
                 source["domain"],
                 exc,
             )
-
-        time.sleep(SLEEP_SECONDS)
-
 
 def ingest_sitemaps(conn, http_client: HttpClient) -> None:
     endpoints = list_endpoints(conn, "sitemap")
@@ -310,8 +304,6 @@ def ingest_sitemaps(conn, http_client: HttpClient) -> None:
             mark_endpoint_error(conn, endpoint["id"], str(exc))
             logger.exception("Sitemap failed: %s", endpoint["url"])
 
-        time.sleep(SLEEP_SECONDS)
-
 
 def enrich_pending_articles(conn, http_client: HttpClient) -> None:
     pending_articles = get_pending_articles(conn, ENRICH_LIMIT_PER_RUN)
@@ -354,8 +346,6 @@ def enrich_pending_articles(conn, http_client: HttpClient) -> None:
             )
             logger.exception("Enrichment failed: %s", article["url"])
 
-        time.sleep(SLEEP_SECONDS)
-
 
 def run_pipeline() -> None:
     conn = get_connection(DATABASE_DSN)
@@ -366,6 +356,9 @@ def run_pipeline() -> None:
         http_client = HttpClient(
             timeout=REQUEST_TIMEOUT,
             impersonate=IMPERSONATE,
+            min_seconds_between_requests_per_domain = (
+                MIN_SECONDS_BETWEEN_REQUESTS_PER_DOMAIN
+                )
         )
 
         register_feed_endpoints(conn)

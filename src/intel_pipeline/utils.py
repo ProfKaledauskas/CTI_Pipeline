@@ -1,9 +1,9 @@
 import hashlib
 import json
 import logging
+from .rate_limit import DomainRateLimiter
 from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
-
 from curl_cffi import requests
 
 TRACKING_PARAMS = {
@@ -148,25 +148,28 @@ class HttpClient:
         self.timeout = timeout
         self.impersonate = impersonate
         self.session = requests.Session()
+        self.rate_limiter = DomainRateLimiter(
+            min_seconds_between_requests_per_domain
+        )
 
-    def get_bytes(self, url: str) -> bytes:
+    def _get(self, url: str):
+        self.rate_limiter.wait(url)
+
         response = self.session.get(
             url,
             timeout=self.timeout,
             impersonate=self.impersonate,
             allow_redirects=True,
         )
+        
         if response.status_code >= 400:
             raise RuntimeError(f"HTTP {response.status_code} for {url}")
-        return response.content
+
+        return response
+        
+        
+    def get_bytes(self, url: str) -> bytes:
+        return self._get(url).content
 
     def get_text(self, url: str) -> str:
-        response = self.session.get(
-            url,
-            timeout=self.timeout,
-            impersonate=self.impersonate,
-            allow_redirects=True,
-        )
-        if response.status_code >= 400:
-            raise RuntimeError(f"HTTP {response.status_code} for {url}")
-        return response.text
+        return self._get(url).text
