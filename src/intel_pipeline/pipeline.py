@@ -427,7 +427,7 @@ def enrich_pending_articles(conn, http_client: HttpClient) -> None:
 
             text = (extracted.text or "").strip()
             if len(text) < MIN_ARTICLE_LENGTH:
-                raise RuntimeError(
+                logger.info(
                     f"Extracted article text too short ({len(text)} chars)"
                 )
 
