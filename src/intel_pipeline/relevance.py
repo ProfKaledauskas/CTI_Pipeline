@@ -48,6 +48,12 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/society/",
         ),
     ),
+    # CyberWire — newsletters require auth and return 403; only fetch articles
+    "thecyberwire.com": SourceRule(
+        blocked_article_path_prefixes=(
+            "/newsletters/",
+        ),
+    ),
     # Gizmodo — mixed tech/pop-culture; block non-security sections by path
     "gizmodo.com": SourceRule(
         blocked_article_path_prefixes=(
