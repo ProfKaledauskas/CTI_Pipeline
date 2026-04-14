@@ -78,6 +78,9 @@ def init_db(conn: psycopg.Connection) -> None:
     ALTER TABLE articles
     ADD COLUMN IF NOT EXISTS canonical_id BIGINT REFERENCES articles(id) ON DELETE SET NULL;
 
+    CREATE INDEX IF NOT EXISTS idx_articles_status_published_at
+        ON articles(status, published_at DESC);
+
     CREATE INDEX IF NOT EXISTS idx_articles_content_hash
         ON articles(content_hash);
 
