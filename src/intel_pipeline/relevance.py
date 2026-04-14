@@ -7,13 +7,13 @@ class SourceRule:
     allowed_sitemap_keywords: tuple[str, ...] = ()
     blocked_sitemap_keywords: tuple[str, ...] = ()
     allowed_article_path_prefixes: tuple[str, ...] = ()
-    
     blocked_article_path_prefixes: tuple[str, ...] = ()
     required_text_keywords: tuple[str, ...] = ()
     blocked_text_keywords: tuple[str, ...] = ()
 
 
 SOURCE_RULES: dict[str, SourceRule] = {
+    # Microsoft — only the security blog is relevant; skip everything else
     "microsoft.com": SourceRule(
         allowed_sitemap_keywords=(
             "security",
@@ -24,6 +24,7 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/security/blog/",
         ),
     ),
+    # The Guardian — keep geopolitics/tech, drop lifestyle/sport/culture
     "theguardian.com": SourceRule(
         allowed_article_path_prefixes=(
             "/world/",
@@ -47,6 +48,19 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/society/",
         ),
     ),
+    # Gizmodo — mixed tech/pop-culture; block non-security sections by path
+    "gizmodo.com": SourceRule(
+        blocked_article_path_prefixes=(
+            "/entertainment/",
+            "/science/",
+            "/space/",
+            "/reviews/",
+            "/deals/",
+            "/design/",
+            "/cars/",
+            "/gaming/",
+        ),
+    ),
 }
 
 
@@ -56,10 +70,10 @@ def _normalize_domain(domain: str | None) -> str:
     return domain.lower().removeprefix("www.")
 
 
-def _get_rule(source_domain: str | None) -> SourceRule | None:
+def _get_rule(source_domain: str | None) -> SourceRule:
     normalized = _normalize_domain(source_domain)
     if not normalized:
-        return None
+        return SourceRule()
 
     if normalized in SOURCE_RULES:
         return SOURCE_RULES[normalized]
@@ -68,7 +82,7 @@ def _get_rule(source_domain: str | None) -> SourceRule | None:
         if normalized.endswith(f".{rule_domain}"):
             return rule
 
-    return None
+    return SourceRule()
 
 
 def _contains_any(text: str, keywords: tuple[str, ...]) -> bool:
@@ -80,9 +94,6 @@ def sitemap_filter_reason(
     source_domain: str | None,
 ) -> str | None:
     rule = _get_rule(source_domain)
-    if rule is None:
-        return None
-
     candidate = sitemap_url.lower()
 
     if (
@@ -107,9 +118,6 @@ def article_filter_reason(
     source_domain: str | None,
 ) -> str | None:
     rule = _get_rule(source_domain)
-    if rule is None:
-        return None
-
     path = urlparse(url).path.lower() or "/"
 
     if (

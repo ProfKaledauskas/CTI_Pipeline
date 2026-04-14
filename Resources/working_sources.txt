@@ -5,7 +5,6 @@ https://thecyberexpress.com/feed/
 https://www.techzine.eu/feed/
 https://www.theregister.com/headlines.atom
 https://osint-news.com/feed/
-http://feeds.feedburner.com/theregister
 https://www.securityweek.com/feed/
 https://hackread.com/feed/
 https://cyberscoop.com/feed/
