@@ -25,6 +25,8 @@ from .db import (
     init_db,
     list_endpoints_due,
     list_sources_due_for_sitemap_discovery,
+    find_duplicate_primary,
+    mark_article_duplicate,
     mark_article_enriched,
     mark_article_error,
     mark_article_filtered,
@@ -433,6 +435,21 @@ def enrich_pending_articles(conn, http_client: HttpClient) -> None:
 
             indicators = extract_indicators(text)
             content_hash = sha256_text(text)
+
+            primary = find_duplicate_primary(conn, content_hash, article["id"])
+            if primary:
+                mark_article_duplicate(
+                    conn,
+                    article_id=article["id"],
+                    canonical_id=primary["id"],
+                )
+                logger.info(
+                    "Duplicate article id=%s -> primary id=%s url=%s",
+                    article["id"],
+                    primary["id"],
+                    primary["url"],
+                )
+                continue
 
             mark_article_enriched(
                 conn,

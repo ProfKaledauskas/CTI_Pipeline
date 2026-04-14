@@ -74,6 +74,15 @@ def init_db(conn: psycopg.Connection) -> None:
 
     ALTER TABLE sources
     ADD COLUMN IF NOT EXISTS last_sitemap_discovery_error TEXT;
+
+    ALTER TABLE articles
+    ADD COLUMN IF NOT EXISTS canonical_id BIGINT REFERENCES articles(id) ON DELETE SET NULL;
+
+    CREATE INDEX IF NOT EXISTS idx_articles_content_hash
+        ON articles(content_hash);
+
+    CREATE INDEX IF NOT EXISTS idx_articles_canonical_id
+        ON articles(canonical_id);
     """
 
     with conn.cursor() as cur:
@@ -478,6 +487,47 @@ def mark_article_enriched(
                 article_id,
             ),
         )
+    conn.commit()
+
+
+def find_duplicate_primary(
+    conn: psycopg.Connection,
+    content_hash: str,
+    exclude_article_id: int,
+) -> dict | None:
+    """Return the oldest enriched article with the same content_hash that is
+    itself a primary (canonical_id IS NULL). Returns None if no duplicate."""
+    query = """
+    SELECT id, url, title
+    FROM articles
+    WHERE content_hash = %s
+      AND id != %s
+      AND canonical_id IS NULL
+    ORDER BY first_seen_at ASC
+    LIMIT 1
+    """
+    with conn.cursor() as cur:
+        cur.execute(query, (content_hash, exclude_article_id))
+        return cur.fetchone()
+
+
+def mark_article_duplicate(
+    conn: psycopg.Connection,
+    *,
+    article_id: int,
+    canonical_id: int,
+) -> None:
+    """Point article_id at canonical_id and clear its stored text (already
+    held by the primary) to avoid storing the same content twice."""
+    query = """
+    UPDATE articles
+    SET canonical_id = %s,
+        article_text = NULL,
+        status = 'enriched'
+    WHERE id = %s
+    """
+    with conn.cursor() as cur:
+        cur.execute(query, (canonical_id, article_id))
     conn.commit()
 
 
