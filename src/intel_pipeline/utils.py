@@ -1,10 +1,13 @@
 import hashlib
 import json
 import logging
+import time
 from .rate_limit import DomainRateLimiter
 from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 from curl_cffi import requests
+
+logger = logging.getLogger(__name__)
 
 TRACKING_PARAMS = {
     "utm_source",
@@ -158,19 +161,61 @@ class HttpClient:
         )
 
     def _get(self, url: str):
-        self.rate_limiter.wait(url)
+        # Permanent failures — no point retrying
+        PERMANENT_ERRORS = {404, 410}
+        # Transient failures — worth retrying
+        TRANSIENT_ERRORS = {429, 500, 502, 503, 504}
 
-        response = self.session.get(
-            url,
-            timeout=self.timeout,
-            impersonate=self.impersonate,
-            allow_redirects=True,
-        )
-        
-        if response.status_code >= 400:
-            raise RuntimeError(f"HTTP {response.status_code} for {url}")
+        max_attempts = 3
+        base_delay = 1.0
 
-        return response
+        for attempt in range(max_attempts):
+            self.rate_limiter.wait(url)
+
+            try:
+                response = self.session.get(
+                    url,
+                    timeout=self.timeout,
+                    impersonate=self.impersonate,
+                    allow_redirects=True,
+                )
+            except Exception as exc:
+                # Network-level error (timeout, DNS, connection reset)
+                if attempt < max_attempts - 1:
+                    delay = base_delay * (2 ** attempt)
+                    logger.warning(
+                        "Network error on attempt %s/%s for %s: %s — retrying in %.1fs",
+                        attempt + 1, max_attempts, url, exc, delay,
+                    )
+                    time.sleep(delay)
+                    continue
+                raise
+
+            status = response.status_code
+
+            if status < 400:
+                return response
+
+            if status in PERMANENT_ERRORS:
+                raise RuntimeError(f"HTTP {status} for {url}")
+
+            if status in TRANSIENT_ERRORS:
+                if attempt < max_attempts - 1:
+                    # Respect Retry-After header if present (common on 429)
+                    retry_after = response.headers.get("Retry-After")
+                    delay = float(retry_after) if retry_after and retry_after.isdigit() else base_delay * (2 ** attempt)
+                    logger.warning(
+                        "HTTP %s on attempt %s/%s for %s — retrying in %.1fs",
+                        status, attempt + 1, max_attempts, url, delay,
+                    )
+                    time.sleep(delay)
+                    continue
+                raise RuntimeError(f"HTTP {status} for {url}")
+
+            # Any other 4xx — treat as permanent
+            raise RuntimeError(f"HTTP {status} for {url}")
+
+        raise RuntimeError(f"All {max_attempts} attempts failed for {url}")
         
         
     def get_bytes(self, url: str) -> bytes:
