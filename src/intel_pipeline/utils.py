@@ -10,15 +10,61 @@ from curl_cffi import requests
 logger = logging.getLogger(__name__)
 
 TRACKING_PARAMS = {
+    # UTM (Google Analytics campaigns)
     "utm_source",
     "utm_medium",
     "utm_campaign",
     "utm_term",
     "utm_content",
-    "fbclid",
+    "utm_id",
+    "utm_source_platform",
+    # Google
     "gclid",
+    "gclsrc",
+    "gad_source",
+    # Facebook / Meta
+    "fbclid",
+    "_fbp",
+    "_fbc",
+    # Microsoft / Bing
+    "msclkid",
+    # Mailchimp
     "mc_cid",
     "mc_eid",
+    # HubSpot
+    "_hsenc",
+    "_hsmi",
+    "hsa_acc",
+    "hsa_cam",
+    "hsa_grp",
+    "hsa_ad",
+    "hsa_src",
+    "hsa_tgt",
+    "hsa_kw",
+    "hsa_mt",
+    "hsa_net",
+    "hsa_ver",
+    # Marketo
+    "mkt_tok",
+    # Vero
+    "vgo_ee",
+    # AMP
+    "amp_js_v",
+    "amp_gsa",
+    "amp_r",
+    # Generic click/session trackers
+    "ref",
+    "referrer",
+    "source",
+    "trk",
+    "trkCampaign",
+    "sc_campaign",
+    "sc_channel",
+    "sc_content",
+    "sc_medium",
+    "sc_outcome",
+    "cid",
+    "icid",
 }
 
 BLOCKED_EXTENSIONS = {
