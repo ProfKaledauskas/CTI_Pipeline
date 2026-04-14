@@ -53,7 +53,7 @@ def init_db(conn: psycopg.Connection) -> None:
         discovered_via_json TEXT NOT NULL DEFAULT '[]',
         discovery_sources_json TEXT NOT NULL DEFAULT '[]',
         status TEXT NOT NULL DEFAULT 'discovered'
-            CHECK (status IN ('discovered', 'enriched', 'error')),
+            CHECK (status IN ('discovered', 'enriched', 'error', 'filtered')),
         error TEXT,
         first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -86,6 +86,21 @@ def init_db(conn: psycopg.Connection) -> None:
 
     CREATE INDEX IF NOT EXISTS idx_articles_canonical_id
         ON articles(canonical_id);
+
+    -- Migrate status CHECK constraint to include 'filtered' on existing DBs
+    DO $$
+    BEGIN
+        IF EXISTS (
+            SELECT 1 FROM information_schema.table_constraints
+            WHERE table_name = 'articles'
+              AND constraint_type = 'CHECK'
+              AND constraint_name = 'articles_status_check'
+        ) THEN
+            ALTER TABLE articles DROP CONSTRAINT articles_status_check;
+            ALTER TABLE articles ADD CONSTRAINT articles_status_check
+                CHECK (status IN ('discovered', 'enriched', 'error', 'filtered'));
+        END IF;
+    END$$;
     """
 
     with conn.cursor() as cur:
@@ -236,13 +251,13 @@ def mark_article_filtered(
     query = """
     UPDATE articles
     SET fetched_at = NOW(),
-        status = 'error',
+        status = 'filtered',
         error = %s
     WHERE id = %s
     """
 
     with conn.cursor() as cur:
-        cur.execute(query, (f"FILTERED: {reason}"[:3000], article_id))
+        cur.execute(query, (reason[:3000], article_id))
     conn.commit()
 
 def upsert_endpoint(
@@ -430,7 +445,6 @@ def get_pending_articles(conn: psycopg.Connection, limit: int) -> list[dict]:
               status = 'error'
               AND COALESCE(error, '') NOT LIKE %s
               AND COALESCE(error, '') NOT LIKE %s
-              AND COALESCE(error, '') NOT LIKE %s
             )
         )
     ORDER BY COALESCE(published_at, first_seen_at) DESC NULLS LAST, id DESC
@@ -443,7 +457,6 @@ def get_pending_articles(conn: psycopg.Connection, limit: int) -> list[dict]:
             (
                 "HTTP 404%",
                 "HTTP 410%",
-                "FILTERED:%",
                 limit,
             ),
         )
@@ -559,7 +572,8 @@ def get_counts(conn: psycopg.Connection) -> dict:
         COUNT(*) AS total_articles,
         COUNT(*) FILTER (WHERE status = 'enriched') AS enriched_articles,
         COUNT(*) FILTER (WHERE status = 'error') AS error_articles,
-        COUNT(*) FILTER (WHERE status = 'discovered') AS discovered_articles
+        COUNT(*) FILTER (WHERE status = 'discovered') AS discovered_articles,
+        COUNT(*) FILTER (WHERE status = 'filtered') AS filtered_articles
     FROM articles
     """
 
