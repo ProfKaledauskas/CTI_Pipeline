@@ -1,0 +1,235 @@
+// ── State ────────────────────────────────────────────────────────────────
+let currentPage = 1;
+let currentQuery = "";
+let activeCardId = null;
+
+// ── Init ─────────────────────────────────────────────────────────────────
+document.addEventListener("DOMContentLoaded", () => {
+    loadStats();
+    loadFeed(1);
+
+    document.getElementById("searchInput").addEventListener("keydown", e => {
+        if (e.key === "Enter") doSearch();
+    });
+});
+
+// ── Stats ─────────────────────────────────────────────────────────────────
+async function loadStats() {
+    try {
+        const r = await fetch("/api/stats");
+        if (!r.ok) return;
+        const d = await r.json();
+        document.getElementById("statsBar").innerHTML =
+            `Total: <b>${d.total.toLocaleString()}</b> &nbsp;|&nbsp; ` +
+            `Enriched: <b style="color:var(--green)">${d.enriched.toLocaleString()}</b> &nbsp;|&nbsp; ` +
+            `Discovered: <b style="color:var(--yellow)">${d.discovered.toLocaleString()}</b> &nbsp;|&nbsp; ` +
+            `Errors: <b style="color:var(--red)">${d.error.toLocaleString()}</b> &nbsp;|&nbsp; ` +
+            `Filtered: <b style="color:var(--muted)">${d.filtered.toLocaleString()}</b>`;
+    } catch { }
+}
+
+// ── Feed ─────────────────────────────────────────────────────────────────
+async function loadFeed(page) {
+    currentPage = page;
+    const status = document.getElementById("statusFilter").value;
+    const pageSize = document.getElementById("pageSizeSelect").value;
+
+    const params = new URLSearchParams({ page, page_size: pageSize });
+    if (status) params.set("status", status);
+    if (currentQuery) params.set("q", currentQuery);
+
+    const list = document.getElementById("articleList");
+    list.innerHTML = `<div style="text-align:center;padding:40px"><span class="spinner"></span></div>`;
+
+    try {
+        const r = await fetch(`/api/articles?${params}`);
+        if (!r.ok) throw new Error(r.statusText);
+        const data = await r.json();
+
+        document.getElementById("feedLabel").textContent =
+            `${data.total.toLocaleString()} result${data.total !== 1 ? "s" : ""}`;
+
+        if (data.articles.length === 0) {
+            list.innerHTML = `<div class="empty-state">No articles found.</div>`;
+            document.getElementById("pagination").innerHTML = "";
+            return;
+        }
+
+        list.innerHTML = data.articles.map(a => renderCard(a)).join("");
+        renderPagination(data.total, data.page, parseInt(pageSize));
+
+        // Re-activate selected card if still present
+        if (activeCardId) {
+            const el = document.getElementById(`card-${activeCardId}`);
+            if (el) el.classList.add("active");
+        }
+    } catch (err) {
+        list.innerHTML = `<div class="empty-state" style="color:var(--red)">Failed to load: ${err.message}</div>`;
+    }
+}
+
+function renderCard(a) {
+    const title = a.title || "(no title)";
+    const source = a.source_name || a.source_domain || "Unknown";
+    const dateStr = a.published_at
+        ? new Date(a.published_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
+        : "—";
+
+    const ind = a.indicators || {};
+    const chips = [
+        ...(ind.cves || []).slice(0, 3).map(v => `<span class="chip chip-cve">${v}</span>`),
+        ...(ind.ips || []).slice(0, 2).map(v => `<span class="chip chip-ip">${v}</span>`),
+        ...(ind.hashes || []).slice(0, 1).map(v => `<span class="chip chip-hash">${v.slice(0, 12)}…</span>`),
+        ...(ind.emails || []).slice(0, 1).map(v => `<span class="chip chip-email">${v}</span>`),
+    ];
+
+    return `
+      <div class="article-card" id="card-${a.id}" onclick="selectArticle(${a.id})">
+        <div class="card-header">
+          <span class="status-dot dot-${a.status}"></span>
+          <span class="card-title">${escHtml(title)}</span>
+        </div>
+        <div class="card-meta">
+          <span>${escHtml(source)}</span>
+          <span>${dateStr}</span>
+        </div>
+        ${a.summary ? `<div class="card-summary">${escHtml(a.summary)}</div>` : ""}
+        ${chips.length ? `<div class="indicator-chips">${chips.join("")}</div>` : ""}
+      </div>`;
+}
+
+function renderPagination(total, page, pageSize) {
+    const totalPages = Math.ceil(total / pageSize);
+    if (totalPages <= 1) { document.getElementById("pagination").innerHTML = ""; return; }
+
+    let html = "";
+    if (page > 1) html += `<button class="btn btn-ghost" onclick="loadFeed(${page - 1})">&#8592; Prev</button>`;
+    html += `<span>Page ${page} of ${totalPages}</span>`;
+    if (page < totalPages) html += `<button class="btn btn-ghost" onclick="loadFeed(${page + 1})">Next &#8594;</button>`;
+
+    document.getElementById("pagination").innerHTML = html;
+}
+
+// ── Search ────────────────────────────────────────────────────────────────
+function doSearch() {
+    currentQuery = document.getElementById("searchInput").value.trim();
+    loadFeed(1);
+}
+
+function clearSearch() {
+    currentQuery = "";
+    document.getElementById("searchInput").value = "";
+    loadFeed(1);
+}
+
+// ── Detail ────────────────────────────────────────────────────────────────
+async function selectArticle(id) {
+    // Highlight card
+    if (activeCardId) {
+        const prev = document.getElementById(`card-${activeCardId}`);
+        if (prev) prev.classList.remove("active");
+    }
+    activeCardId = id;
+    const card = document.getElementById(`card-${id}`);
+    if (card) card.classList.add("active");
+
+    const panel = document.getElementById("detailPanel");
+    panel.innerHTML = `<div style="text-align:center;padding:60px"><span class="spinner"></span></div>`;
+
+    try {
+        const r = await fetch(`/api/articles/${id}`);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const a = await r.json();
+        panel.innerHTML = renderDetail(a);
+    } catch (err) {
+        panel.innerHTML = `<div class="empty-state" style="color:var(--red)">Failed to load article: ${err.message}</div>`;
+    }
+}
+
+function renderDetail(a) {
+    const title = a.title || "(no title)";
+    const source = a.source_name || a.source_domain || "Unknown";
+    const pubDate = a.published_at
+        ? new Date(a.published_at).toLocaleString("en-GB")
+        : "Unknown";
+    const fetchDate = a.fetched_at
+        ? new Date(a.fetched_at).toLocaleString("en-GB")
+        : "—";
+    const firstSeen = a.first_seen_at
+        ? new Date(a.first_seen_at).toLocaleString("en-GB")
+        : "—";
+
+    const url = a.canonical_url || a.url;
+    const ind = a.indicators || {};
+    const discovered = Array.isArray(a.discovered_via) ? a.discovered_via.join(", ") : "—";
+
+    // Indicators table
+    const allInd = [
+        ...(ind.cves || []).map(v => ({ type: "CVE", value: v })),
+        ...(ind.ips || []).map(v => ({ type: "IP", value: v })),
+        ...(ind.hashes || []).map(v => ({ type: "Hash", value: v })),
+        ...(ind.emails || []).map(v => ({ type: "Email", value: v })),
+    ];
+
+    const indHtml = allInd.length
+        ? `<table class="indicator-table">
+           <thead><tr><th>Type</th><th>Value</th></tr></thead>
+           <tbody>${allInd.map(i =>
+            `<tr><td>${i.type}</td><td>${escHtml(i.value)}</td></tr>`
+        ).join("")}</tbody>
+         </table>`
+        : `<p style="color:var(--muted);font-size:0.82rem">No indicators extracted.</p>`;
+
+    const bodyHtml = a.article_text
+        ? `<div class="article-body">${escHtml(a.article_text)}</div>`
+        : `<p style="color:var(--muted);font-size:0.82rem">Full text not yet extracted.</p>`;
+
+    const canonicalNote = a._text_from_canonical
+        ? `<p style="font-size:0.74rem;color:var(--muted);margin-top:4px">Text sourced from canonical article #${a.canonical_id}</p>`
+        : "";
+
+    return `
+      <div class="detail-title">${escHtml(title)}</div>
+
+      <div class="detail-meta">
+        <span><b>Source:</b> ${escHtml(source)}</span>
+        <span><b>Published:</b> ${pubDate}</span>
+        <span><b>Fetched:</b> ${fetchDate}</span>
+        <span><b>First seen:</b> ${firstSeen}</span>
+        <span><b>Discovered via:</b> ${escHtml(discovered)}</span>
+        <span><b>Status:</b> <span class="badge badge-${a.status}">${a.status}</span></span>
+        <span><b>URL:</b> <a href="${escHtml(url)}" target="_blank" rel="noopener">${escHtml(url)}</a></span>
+        ${a.canonical_url && a.canonical_url !== a.url
+            ? `<span><b>Canonical:</b> <a href="${escHtml(a.canonical_url)}" target="_blank" rel="noopener">${escHtml(a.canonical_url)}</a></span>`
+            : ""}
+        ${a.error ? `<span style="color:var(--red)"><b>Error:</b> ${escHtml(a.error)}</span>` : ""}
+      </div>
+
+      ${a.summary ? `
+      <div class="detail-section">
+        <h3>Summary</h3>
+        <p>${escHtml(a.summary)}</p>
+      </div>` : ""}
+
+      <div class="detail-section">
+        <h3>Threat Indicators</h3>
+        ${indHtml}
+      </div>
+
+      <div class="detail-section">
+        <h3>Article Text</h3>
+        ${bodyHtml}
+        ${canonicalNote}
+      </div>
+    `;
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────
+function escHtml(str) {
+    if (!str) return "";
+    return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+}

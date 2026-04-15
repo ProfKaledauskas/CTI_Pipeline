@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Threat Intelligence Pipeline</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/logic.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>&#x1F6E1; TI Pipeline</h1>
+  <div class="header-search">
+    <input
+      type="text"
+      id="searchInput"
+      placeholder='Search: "malware", "CVE-2024", "ransomware"…'
+      autocomplete="off"
+    />
+    <button class="btn" onclick="doSearch()">Search</button>
+    <button class="btn btn-ghost" onclick="clearSearch()">Clear</button>
+  </div>
+</header>
+
+<div class="stats-bar" id="statsBar">Loading stats…</div>
+
+<div class="main">
+  <!-- Feed column -->
+  <div class="feed">
+    <div class="feed-controls">
+      <label style="font-size:0.82rem;color:var(--muted)">Status:</label>
+      <select id="statusFilter" onchange="loadFeed(1)">
+        <option value="">All</option>
+        <option value="enriched" selected>Enriched</option>
+        <option value="discovered">Discovered</option>
+        <option value="error">Error</option>
+        <option value="filtered">Filtered</option>
+      </select>
+      <label style="font-size:0.82rem;color:var(--muted)">Per page:</label>
+      <select id="pageSizeSelect" onchange="loadFeed(1)">
+        <option value="10">10</option>
+        <option value="20" selected>20</option>
+        <option value="50">50</option>
+      </select>
+      <span class="feed-label" id="feedLabel"></span>
+    </div>
+
+    <div id="articleList"></div>
+
+    <div class="pagination" id="pagination"></div>
+  </div>
+
+  <!-- Detail column -->
+  <div class="detail" id="detailPanel">
+    <div class="detail-empty">
+      <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+        <path d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+      </svg>
+      <p>Select an article to view details</p>
+    </div>
+  </div>
+</div>
+</body>
+</html>
