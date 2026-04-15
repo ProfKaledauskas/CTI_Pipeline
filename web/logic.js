@@ -133,6 +133,16 @@ function renderPagination(total, page, pageSize) {
     document.getElementById("pagination").innerHTML = html;
 }
 
+// ── Refresh ───────────────────────────────────────────────────────────────
+async function refreshFeed() {
+    const btn = document.getElementById("refreshBtn");
+    btn.disabled = true;
+    btn.textContent = "↻ Refreshing…";
+    await Promise.all([loadStats(), loadFeed(currentPage)]);
+    btn.disabled = false;
+    btn.innerHTML = "&#8635; Refresh";
+}
+
 // ── Search ────────────────────────────────────────────────────────────────
 function doSearch() {
     currentQuery = document.getElementById("searchInput").value.trim();

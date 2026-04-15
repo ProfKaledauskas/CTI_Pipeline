@@ -67,6 +67,22 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/gaming/",
         ),
     ),
+    # BleepingComputer - expired and irrelevant paths
+    "bleepingcomputer.com": SourceRule(
+        blocked_article_path_prefixes=(
+            "/startups/",
+            "/tutorials/",
+            "/combofix/",
+            "/write-for-bleepingcomputer/",
+            "/chanelog/",
+            "/advertise/",
+            "/about/",
+            "/terms-of-use/",
+            "/privacy/",
+            "/contact/",
+            "/welcome-guide/",
+        )
+    )
 }
 
 
