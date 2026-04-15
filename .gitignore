@@ -1,0 +1,5 @@
+#Ignored Docs
+
+/.claude
+/.venv
+/src/intel_pipeline/__pycache__
