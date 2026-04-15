@@ -16,15 +16,15 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config
-from .db import get_connection
+from .. import config
+from ..db import get_connection
 
 logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Threat Intelligence Pipeline", version="1.0.0")
 
 # Serve static frontend files
-_STATIC_DIR = Path(__file__).resolve().parent.parent.parent / "web"
+_STATIC_DIR = Path(__file__).resolve().parent.parent.parent.parent / "frontend"
 app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
 
 
@@ -146,7 +146,6 @@ def list_articles(
     articles = []
     for row in rows:
         item = dict(row)
-        # Parse indicators_json so frontend gets a real object
         if item.get("indicators_json"):
             try:
                 item["indicators"] = json.loads(item["indicators_json"])
@@ -156,7 +155,6 @@ def list_articles(
             item["indicators"] = {}
         del item["indicators_json"]
 
-        # Serialize datetimes to ISO strings
         for dt_field in ("published_at", "first_seen_at", "fetched_at"):
             if item.get(dt_field):
                 item[dt_field] = item[dt_field].isoformat()
@@ -198,7 +196,6 @@ def get_article(article_id: int):
 
     article = dict(row)
 
-    # If this is a duplicate, fetch text from canonical primary
     if article.get("canonical_id") and not article.get("article_text"):
         try:
             with _get_conn() as conn:
@@ -214,7 +211,6 @@ def get_article(article_id: int):
         except Exception:
             pass
 
-    # Parse JSON fields
     for json_field in ("indicators_json", "discovered_via_json", "discovery_sources_json"):
         if article.get(json_field):
             try:
@@ -225,7 +221,6 @@ def get_article(article_id: int):
             article[json_field.replace("_json", "")] = {}
         del article[json_field]
 
-    # Serialize datetimes
     for dt_field in (
         "published_at", "source_lastmod_at", "first_seen_at",
         "last_seen_at", "fetched_at",

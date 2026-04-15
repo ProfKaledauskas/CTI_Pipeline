@@ -3,3 +3,9 @@
 /.claude
 /.venv
 /src/intel_pipeline/__pycache__
+/src/intel_pipeline/analysis/__pycache__
+/src/intel_pipeline/core/__pycache__
+/src/intel_pipeline/db/__pycache__
+/src/intel_pipeline/http/__pycache__
+/src/intel_pipeline/web/__pycache__
+/frontend/__pycache__

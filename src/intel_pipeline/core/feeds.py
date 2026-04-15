@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 import feedparser
 
-from .utils import normalize_url
+from ..utils import normalize_url
 
 
 @dataclass

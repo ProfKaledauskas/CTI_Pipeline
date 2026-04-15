@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from urllib.parse import urljoin, urlparse
 
-from .utils import domain_from_url, normalize_url, is_probably_content_url
+from ..utils import domain_from_url, is_probably_content_url, normalize_url
 
 logger = logging.getLogger(__name__)
 
@@ -14,6 +14,7 @@ PLAIN_SITEMAP_URL_RE = re.compile(
     r"https?://[^\s<>'\"]+?(?:\.xml(?:\.gz)?|\.gz)(?=https?://|\s|<|$)",
     re.IGNORECASE,
 )
+
 
 @dataclass
 class SitemapItem:
@@ -52,7 +53,6 @@ def _parse_datetime(value: str | None) -> datetime | None:
 def _decode_sitemap_bytes(body: bytes, url: str) -> str:
     if url.endswith(".gz") or body[:2] == b"\x1f\x8b":
         body = gzip.decompress(body)
-
     return body.decode("utf-8", errors="replace")
 
 
@@ -66,13 +66,10 @@ def _extract_plaintext_sitemap_urls(
         candidate = normalize_url(match.group(0).strip())
         if not candidate:
             continue
-
         if domain_from_url(candidate) != allowed_domain:
             continue
-
         if not _looks_like_sitemap_url(candidate):
             continue
-
         found.append(candidate)
 
     return list(dict.fromkeys(found))
@@ -80,16 +77,17 @@ def _extract_plaintext_sitemap_urls(
 
 def _looks_like_sitemap_url(url: str) -> bool:
     path = urlparse(url).path.lower()
-    return path.endswith(".xml") or path.endswith(".xml.gz") or path.endswith(
-        ".gz"
-    )
-    
+    return path.endswith(".xml") or path.endswith(".xml.gz") or path.endswith(".gz")
+
+
 def _looks_like_plaintext_url_sitemap(url: str) -> bool:
     path = urlparse(url).path.lower()
     return path.endswith(".txt") or path.endswith("txt.gz")
 
+
 def _is_allowed_domain(url: str, allowed_domain: str) -> bool:
     return bool(url) and domain_from_url(url) == allowed_domain
+
 
 def discover_sitemap_endpoints(http_client, base_url: str) -> list[str]:
     found: list[str] = []
@@ -102,10 +100,7 @@ def discover_sitemap_endpoints(http_client, base_url: str) -> list[str]:
             if line.lower().startswith("sitemap:"):
                 sitemap_url = line.split(":", 1)[1].strip()
                 normalized = normalize_url(sitemap_url)
-                if normalized and _is_allowed_domain(
-                    normalized,
-                    allowed_domain,
-                ):
+                if normalized and _is_allowed_domain(normalized, allowed_domain):
                     found.append(normalized)
     except Exception:
         pass
@@ -115,6 +110,7 @@ def discover_sitemap_endpoints(http_client, base_url: str) -> list[str]:
         found.append(fallback)
 
     return list(dict.fromkeys(found))
+
 
 def _extract_plaintext_url_items(
     text: str,
@@ -127,13 +123,10 @@ def _extract_plaintext_url_items(
         candidate = normalize_url(line.strip())
         if not candidate:
             continue
-
         if domain_from_url(candidate) != allowed_domain:
             continue
-
         if not is_probably_content_url(candidate):
             continue
-
         found.append(candidate)
 
     deduped = list(dict.fromkeys(found))
@@ -141,13 +134,8 @@ def _extract_plaintext_url_items(
     if limit > 0 and len(deduped) > limit:
         deduped = deduped[:limit]
 
-    return [
-        SitemapItem(
-            url=url,
-            lastmod_at=None,
-        )
-        for url in deduped
-    ]
+    return [SitemapItem(url=url, lastmod_at=None) for url in deduped]
+
 
 def iter_sitemap_urls(
     http_client,
@@ -177,17 +165,17 @@ def iter_sitemap_urls(
         try:
             root = ET.fromstring(xml_text)
         except Exception as exc:
-            remaining = max_urls -len(results)
-            
+            remaining = max_urls - len(results)
+
             if remaining <= 0:
                 break
-            
+
             if _looks_like_plaintext_url_sitemap(current):
                 plaintext_items = _extract_plaintext_url_items(
                     xml_text,
                     allowed_domain,
                     min(remaining, max_plaintext_urls_per_sitemap),
-                    )
+                )
                 if plaintext_items:
                     logger.warning(
                         "XML parse failed for sitemap %s, recovered %s "
@@ -197,11 +185,8 @@ def iter_sitemap_urls(
                     )
                     results.extend(plaintext_items)
                     continue
-                
-            fallback_sitemaps = _extract_plaintext_sitemap_urls(
-                xml_text,
-                allowed_domain,
-            )
+
+            fallback_sitemaps = _extract_plaintext_sitemap_urls(xml_text, allowed_domain)
 
             if fallback_sitemaps:
                 logger.warning(
@@ -215,11 +200,7 @@ def iter_sitemap_urls(
                         pending.append(nested)
                 continue
 
-            logger.warning(
-                "XML parse failed for sitemap %s, skipping: %s",
-                current,
-                exc,
-            )
+            logger.warning("XML parse failed for sitemap %s, skipping: %s", current, exc)
             continue
 
         root_name = _local_name(root.tag)
@@ -228,11 +209,9 @@ def iter_sitemap_urls(
             for node in root:
                 if _local_name(node.tag) != "sitemap":
                     continue
-
                 loc = _child_text(node, "loc")
                 if not loc:
                     continue
-
                 nested = normalize_url(urljoin(current, loc))
                 if (
                     nested
@@ -245,52 +224,28 @@ def iter_sitemap_urls(
             for node in root:
                 if _local_name(node.tag) != "url":
                     continue
-
                 loc = _child_text(node, "loc")
                 if not loc:
                     continue
-
                 normalized = normalize_url(urljoin(current, loc))
-                if (
-                    not normalized
-                    or domain_from_url(normalized) != allowed_domain
-                ):
+                if not normalized or domain_from_url(normalized) != allowed_domain:
                     continue
-
                 lastmod_at = _parse_datetime(_child_text(node, "lastmod"))
-                results.append(
-                    SitemapItem(
-                        url=normalized,
-                        lastmod_at=lastmod_at,
-                    )
-                )
-
+                results.append(SitemapItem(url=normalized, lastmod_at=lastmod_at))
                 if len(results) >= max_urls:
                     break
 
         else:
-            fallback_sitemaps = _extract_plaintext_sitemap_urls(
-                xml_text,
-                allowed_domain,
-            )
-
+            fallback_sitemaps = _extract_plaintext_sitemap_urls(xml_text, allowed_domain)
             if fallback_sitemaps:
                 logger.warning(
-                    "Unexpected sitemap root '%s' for %s, recovered %s "
-                    "nested sitemap URLs from plaintext response",
-                    root_name,
-                    current,
-                    len(fallback_sitemaps),
+                    "Unexpected sitemap root '%s' for %s, recovered %s nested sitemap URLs",
+                    root_name, current, len(fallback_sitemaps),
                 )
                 for nested in fallback_sitemaps:
                     if nested not in seen_sitemaps:
                         pending.append(nested)
                 continue
+            logger.warning("Unexpected sitemap root '%s' for %s, skipping", root_name, current)
 
-            logger.warning(
-                "Unexpected sitemap root '%s' for %s, skipping",
-                root_name,
-                current,
-            )
-            
     return results

@@ -1,0 +1,81 @@
+import logging
+import time
+
+from curl_cffi import requests
+
+from .rate_limit import DomainRateLimiter
+
+logger = logging.getLogger(__name__)
+
+
+class HttpClient:
+    def __init__(
+        self,
+        timeout: int,
+        impersonate: str,
+        min_seconds_between_requests_per_domain: float = 0.0,
+    ) -> None:
+        self.timeout = timeout
+        self.impersonate = impersonate
+        self.session = requests.Session()
+        self.rate_limiter = DomainRateLimiter(
+            min_seconds_between_requests_per_domain
+        )
+
+    def _get(self, url: str):
+        PERMANENT_ERRORS = {404, 410}
+        TRANSIENT_ERRORS = {429, 500, 502, 503, 504}
+
+        max_attempts = 3
+        base_delay = 1.0
+
+        for attempt in range(max_attempts):
+            self.rate_limiter.wait(url)
+
+            try:
+                response = self.session.get(
+                    url,
+                    timeout=self.timeout,
+                    impersonate=self.impersonate,
+                    allow_redirects=True,
+                )
+            except Exception as exc:
+                if attempt < max_attempts - 1:
+                    delay = base_delay * (2 ** attempt)
+                    logger.warning(
+                        "Network error on attempt %s/%s for %s: %s — retrying in %.1fs",
+                        attempt + 1, max_attempts, url, exc, delay,
+                    )
+                    time.sleep(delay)
+                    continue
+                raise
+
+            status = response.status_code
+
+            if status < 400:
+                return response
+
+            if status in PERMANENT_ERRORS:
+                raise RuntimeError(f"HTTP {status} for {url}")
+
+            if status in TRANSIENT_ERRORS:
+                if attempt < max_attempts - 1:
+                    retry_after = response.headers.get("Retry-After")
+                    delay = float(retry_after) if retry_after and retry_after.isdigit() else base_delay * (2 ** attempt)
+                    logger.warning(
+                        "HTTP %s on attempt %s/%s for %s — retrying in %.1fs",
+                        status, attempt + 1, max_attempts, url, delay,
+                    )
+                    time.sleep(delay)
+                    continue
+                raise RuntimeError(f"HTTP {status} for {url}")
+
+            raise RuntimeError(f"HTTP {status} for {url}")
+
+        raise RuntimeError(f"All {max_attempts} attempts failed for {url}")
+
+    def get_bytes(self, url: str) -> bytes:
+        return self._get(url).content
+
+    def get_text(self, url: str) -> str:
+        return self._get(url).text

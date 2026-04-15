@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 import trafilatura
 
-from .utils import normalize_url
+from ..utils import normalize_url
 
 
 @dataclass

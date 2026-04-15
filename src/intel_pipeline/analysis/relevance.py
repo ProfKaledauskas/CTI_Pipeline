@@ -82,7 +82,7 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/contact/",
             "/welcome-guide/",
         )
-    )
+    ),
 }
 
 

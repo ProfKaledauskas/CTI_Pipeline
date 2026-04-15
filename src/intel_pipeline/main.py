@@ -1,5 +1,5 @@
 from .config import LOG_LEVEL
-from .pipeline import run_pipeline
+from .core import run_pipeline
 from .utils import configure_logging
 
 
