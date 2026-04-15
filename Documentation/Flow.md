@@ -103,6 +103,34 @@ main()
     └── conn.close()
 ```
 
+## Web server request flow
+
+```
+uvicorn intel_pipeline.web:app
+│
+├── GET /
+│   └── FileResponse(web/index.html)
+│
+├── GET /static/*
+│   └── StaticFiles(web/)  →  style.css, logic.js
+│
+├── GET /api/articles?q=&status=&page=&page_size=
+│   ├── SELECT COUNT(*) FROM articles [WHERE ...]
+│   └── SELECT a.*, s.name, s.domain FROM articles a
+│         LEFT JOIN sources s
+│         WHERE status=? [AND title/summary/article_text ILIKE ?]
+│         ORDER BY published_at DESC
+│         LIMIT ? OFFSET ?
+│
+├── GET /api/articles/{id}
+│   ├── SELECT a.*, s.name, s.domain FROM articles a LEFT JOIN sources s WHERE a.id=?
+│   └── if canonical_id set and article_text NULL:
+│       └── SELECT article_text FROM articles WHERE id=canonical_id
+│
+└── GET /api/stats
+    └── SELECT COUNT(*) FILTER (WHERE status=...) × 4 FROM articles
+```
+
 ## Article state transitions
 
 ```

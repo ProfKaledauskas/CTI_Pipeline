@@ -12,6 +12,7 @@ article text and extracted indicators, and stores everything in PostgreSQL.
 - [Project Structure](#project-structure)
 - [Setup](#setup)
 - [How to Run](#how-to-run)
+- [Web UI](#web-ui)
 - [Configuration](#configuration)
 - [Database Overview](#database-overview)
 - [Module Reference](#module-reference)
@@ -21,6 +22,7 @@ article text and extracted indicators, and stores everything in PostgreSQL.
 
 ## Capabilities
 
+- Read-only web UI with article feed, keyword search, and detail view
 - RSS/Atom feed ingestion
 - Sitemap discovery via `robots.txt` and `/sitemap.xml`
 - URL normalization and deduplication (tracking params stripped)
@@ -51,6 +53,10 @@ Threat_Intelligence_Pipeline/
 ├── Documentation/
 │   ├── README.md
 │   └── Flow.md
+├── web/                          # frontend static assets
+│   ├── index.html
+│   ├── style.css
+│   └── logic.js
 └── src/intel_pipeline/
     ├── main.py
     ├── config.py
@@ -62,7 +68,8 @@ Threat_Intelligence_Pipeline/
     ├── indicators.py
     ├── relevance.py
     ├── rate_limit.py
-    └── pipeline.py
+    ├── pipeline.py
+    └── web.py                    # FastAPI web server
 ```
 
 ---
@@ -122,6 +129,39 @@ python -m intel_pipeline.main
 Each run is safe to repeat — all inserts are upserts, already-enriched articles are skipped.
 Designed for cron or an external scheduler.
 
+---
+
+## Web UI
+
+Read-only browser interface served by FastAPI. Runs independently of the pipeline.
+
+### Start the server
+
+```bash
+uvicorn intel_pipeline.web:app --reload
+```
+
+Open `http://localhost:8000`.
+
+### Features
+
+- **Article feed** — latest enriched articles, paginated, sortable by status
+- **Keyword search** — searches title, summary, and full article text
+- **Status filter** — view enriched / discovered / error / filtered articles
+- **Detail panel** — full metadata, extracted indicators table, article body text
+- **Stats bar** — live counts per status across entire database
+
+### API endpoints
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/` | Serves the UI |
+| `GET` | `/api/articles` | Paginated article list. Params: `q`, `status`, `page`, `page_size` |
+| `GET` | `/api/articles/{id}` | Full article detail. Resolves text from canonical primary if duplicate |
+| `GET` | `/api/stats` | Per-status article counts |
+
+Static assets (`web/`) are served under `/static/`.
+
 ### What one run does
 
 1. Initialize schema
@@ -142,6 +182,8 @@ All settings via environment variables. Defaults work for local dev.
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `INTEL_FEED_FILE` | `Resources/working_sources.txt` | Feed URL list |
+| `INTEL_WEB_HOST` | `127.0.0.1` | Web server bind host (uvicorn) |
+| `INTEL_WEB_PORT` | `8000` | Web server bind port (uvicorn) |
 | `INTEL_DB_HOST` | `127.0.0.1` | PostgreSQL host |
 | `INTEL_DB_PORT` | `5432` | PostgreSQL port |
 | `INTEL_DB_NAME` | `intel_pipeline` | Database name |
@@ -190,7 +232,7 @@ Discovered and enriched article records.
 |--------|-------------|
 | `url` | Unique discovered URL |
 | `canonical_url` | Canonical URL from article metadata |
-| `status` | `discovered` / `enriched` / `error` |
+| `status` | `discovered` / `enriched` / `error` / `filtered` |
 | `article_text` | Extracted body text (NULL until enriched) |
 | `content_hash` | SHA-256 of article text |
 | `canonical_id` | FK to primary article if this is a duplicate |
@@ -259,6 +301,9 @@ Sources without a rule pass through unfiltered. Current rules: `microsoft.com`, 
 
 ### `pipeline.py`
 Orchestrates all stages, tracks run metrics. See `Flow.md` for full call tree.
+
+### `web.py`
+FastAPI application. Exposes read-only REST API over the PostgreSQL database and serves the `web/` static frontend. No pipeline logic — safe to run concurrently with the pipeline.
 
 ### `main.py`
 Entrypoint — calls `configure_logging` then `run_pipeline`.
