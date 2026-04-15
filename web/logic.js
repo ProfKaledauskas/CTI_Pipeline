@@ -6,12 +6,29 @@ let activeCardId = null;
 // ── Init ─────────────────────────────────────────────────────────────────
 document.addEventListener("DOMContentLoaded", () => {
     loadStats();
+    loadSources();
     loadFeed(1);
 
     document.getElementById("searchInput").addEventListener("keydown", e => {
         if (e.key === "Enter") doSearch();
     });
 });
+
+// ── Sources ───────────────────────────────────────────────────────────────
+async function loadSources() {
+    try {
+        const r = await fetch("/api/sources");
+        if (!r.ok) return;
+        const sources = await r.json();
+        const sel = document.getElementById("sourceFilter");
+        for (const s of sources) {
+            const opt = document.createElement("option");
+            opt.value = s.id;
+            opt.textContent = s.name || s.domain;
+            sel.appendChild(opt);
+        }
+    } catch { }
+}
 
 // ── Stats ─────────────────────────────────────────────────────────────────
 async function loadStats() {
@@ -31,11 +48,17 @@ async function loadStats() {
 // ── Feed ─────────────────────────────────────────────────────────────────
 async function loadFeed(page) {
     currentPage = page;
-    const status = document.getElementById("statusFilter").value;
+    const status   = document.getElementById("statusFilter").value;
+    const sourceId = document.getElementById("sourceFilter").value;
+    const dateFrom = document.getElementById("dateFrom").value;
+    const dateTo   = document.getElementById("dateTo").value;
     const pageSize = document.getElementById("pageSizeSelect").value;
 
     const params = new URLSearchParams({ page, page_size: pageSize });
-    if (status) params.set("status", status);
+    if (status)   params.set("status", status);
+    if (sourceId) params.set("source_id", sourceId);
+    if (dateFrom) params.set("date_from", dateFrom);
+    if (dateTo)   params.set("date_to", dateTo);
     if (currentQuery) params.set("q", currentQuery);
 
     const list = document.getElementById("articleList");
@@ -93,7 +116,7 @@ function renderCard(a) {
           <span>${escHtml(source)}</span>
           <span>${dateStr}</span>
         </div>
-        ${a.summary ? `<div class="card-summary">${escHtml(a.summary)}</div>` : ""}
+        ${a.summary ? `<div class="card-summary">${escHtml(stripHtml(a.summary))}</div>` : ""}
         ${chips.length ? `<div class="indicator-chips">${chips.join("")}</div>` : ""}
       </div>`;
 }
@@ -208,7 +231,7 @@ function renderDetail(a) {
       ${a.summary ? `
       <div class="detail-section">
         <h3>Summary</h3>
-        <p>${escHtml(a.summary)}</p>
+        <p>${escHtml(stripHtml(a.summary))}</p>
       </div>` : ""}
 
       <div class="detail-section">
@@ -232,4 +255,14 @@ function escHtml(str) {
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;");
+}
+
+function stripHtml(str) {
+    if (!str) return "";
+    // Use DOMParser to safely extract text from HTML
+    const doc = new DOMParser().parseFromString(str, "text/html");
+    let text = doc.body.textContent || "";
+    // Drop common RSS footer boilerplate: "The post ... appeared first on ..."
+    text = text.replace(/\s*The post .+ appeared first on .+\.?\s*$/, "").trim();
+    return text;
 }

@@ -116,7 +116,7 @@
 
     .main {
         display: grid;
-        grid-template-columns: 1fr 420px;
+        grid-template-columns: 1fr 560px;
         height: calc(100vh - 90px);
     }
 
@@ -135,7 +135,8 @@
         flex-wrap: wrap;
     }
 
-    .feed-controls select {
+    .feed-controls select,
+    .feed-controls input[type="date"] {
         background: var(--surface);
         border: 1px solid var(--border);
         border-radius: var(--radius);
@@ -144,6 +145,7 @@
         font-size: 0.82rem;
         cursor: pointer;
         outline: none;
+        color-scheme: dark;
     }
 
     .feed-label {
@@ -355,7 +357,7 @@
         border: 1px solid var(--border);
         border-radius: var(--radius);
         padding: 14px;
-        max-height: 380px;
+        max-height: 520px;
         overflow-y: auto;
     }
 

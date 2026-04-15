@@ -7,12 +7,13 @@ Run with:
 
 import json
 import logging
+from datetime import date
 from pathlib import Path
 from typing import Optional
 
 import psycopg
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import config
@@ -41,14 +42,38 @@ def index():
     return FileResponse(str(_STATIC_DIR / "index.html"))
 
 
+@app.get("/api/sources")
+def list_sources():
+    """Return all sources for the filter dropdown."""
+    sql = """
+        SELECT s.id, s.name, s.domain, COUNT(a.id) AS article_count
+        FROM sources s
+        LEFT JOIN articles a ON a.source_id = s.id
+        GROUP BY s.id, s.name, s.domain
+        ORDER BY s.name
+    """
+    try:
+        with _get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(sql)
+                rows = cur.fetchall()
+    except Exception as exc:
+        logger.error("DB error listing sources: %s", exc)
+        raise HTTPException(status_code=500, detail="Database error")
+    return [dict(r) for r in rows]
+
+
 @app.get("/api/articles")
 def list_articles(
     q: Optional[str] = Query(None, description="Keyword search"),
     status: Optional[str] = Query("enriched", description="Filter by status"),
+    source_id: Optional[int] = Query(None, description="Filter by source ID"),
+    date_from: Optional[date] = Query(None, description="Published on or after (YYYY-MM-DD)"),
+    date_to: Optional[date] = Query(None, description="Published on or before (YYYY-MM-DD)"),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
 ):
-    """Return paginated articles, optionally filtered by keyword."""
+    """Return paginated articles, optionally filtered by keyword, source, and date range."""
     offset = (page - 1) * page_size
 
     conditions = []
@@ -57,6 +82,18 @@ def list_articles(
     if status:
         conditions.append("a.status = %s")
         params.append(status)
+
+    if source_id:
+        conditions.append("a.source_id = %s")
+        params.append(source_id)
+
+    if date_from:
+        conditions.append("a.published_at >= %s")
+        params.append(date_from)
+
+    if date_to:
+        conditions.append("a.published_at < %s + interval '1 day'")
+        params.append(date_to)
 
     if q and q.strip():
         kw = f"%{q.strip()}%"
