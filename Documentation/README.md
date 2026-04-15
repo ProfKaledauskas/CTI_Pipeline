@@ -33,7 +33,6 @@ article text and extracted indicators, and stores everything in PostgreSQL.
 - Regex-based indicator extraction: CVEs, IPv4s, emails, hashes
 - Domain-level rate limiting
 - JSON-structured logging
-- Per-run metrics stored in `pipeline_runs` table
 
 Not in scope:
 - OpenCTI integration
@@ -53,23 +52,29 @@ Threat_Intelligence_Pipeline/
 ├── Documentation/
 │   ├── README.md
 │   └── Flow.md
-├── web/                          # frontend static assets
+├── frontend/                     # static assets served by FastAPI
 │   ├── index.html
 │   ├── style.css
 │   └── logic.js
 └── src/intel_pipeline/
-    ├── main.py
-    ├── config.py
-    ├── db.py
-    ├── utils.py
-    ├── feeds.py
-    ├── sitemaps.py
-    ├── articles.py
-    ├── indicators.py
-    ├── relevance.py
-    ├── rate_limit.py
-    ├── pipeline.py
-    └── web.py                    # FastAPI web server
+    ├── main.py                   # entrypoint
+    ├── config.py                 # env var constants
+    ├── utils.py                  # shared helpers (URL, hashing, logging)
+    ├── analysis/
+    │   ├── indicators.py         # CVE/IP/hash/email regex extraction
+    │   └── relevance.py          # per-source filter rules
+    ├── core/
+    │   ├── pipeline.py           # orchestration
+    │   ├── feeds.py              # RSS/Atom parsing
+    │   ├── sitemaps.py           # sitemap discovery + crawling
+    │   └── articles.py           # trafilatura text extraction
+    ├── db/
+    │   └── queries.py            # all PostgreSQL operations
+    ├── http/
+    │   ├── client.py             # HttpClient (curl-cffi + retry)
+    │   └── rate_limit.py         # DomainRateLimiter
+    └── frontend/
+        └── server.py             # FastAPI app + REST API
 ```
 
 ---
@@ -160,7 +165,7 @@ Open `http://localhost:8000`.
 | `GET` | `/api/articles/{id}` | Full article detail. Resolves text from canonical primary if duplicate |
 | `GET` | `/api/stats` | Per-status article counts |
 
-Static assets (`web/`) are served under `/static/`.
+Static assets (`frontend/`) are served under `/static/`.
 
 ### What one run does
 
@@ -171,8 +176,6 @@ Static assets (`web/`) are served under `/static/`.
 5. Fetch due sitemaps → discover more article URLs
 6. Enrich pending articles: fetch HTML, extract text + indicators
 7. Deduplicate by content hash — link duplicates to primary
-8. Store run metrics in `pipeline_runs`
-
 ---
 
 ## Configuration
@@ -253,11 +256,6 @@ Permanent errors (not retried): `HTTP 404`, `HTTP 410`, `FILTERED:*`
 
 Indexes: `status`, `published_at`, `content_hash`, `canonical_id`, compound `(status, published_at DESC)`
 
-### `pipeline_runs`
-One row per execution.
-
-Key columns: `started_at`, `finished_at`, `duration_seconds`, `feeds_fetched`, `feeds_failed`, `sitemaps_fetched`, `sitemaps_failed`, `articles_discovered`, `articles_enriched`, `articles_duplicated`, `articles_failed`, `articles_filtered`
-
 ---
 
 ## Module Reference
@@ -302,8 +300,8 @@ Sources without a rule pass through unfiltered. Current rules: `microsoft.com`, 
 ### `pipeline.py`
 Orchestrates all stages, tracks run metrics. See `Flow.md` for full call tree.
 
-### `web.py`
-FastAPI application. Exposes read-only REST API over the PostgreSQL database and serves the `web/` static frontend. No pipeline logic — safe to run concurrently with the pipeline.
+### `web/server.py`
+FastAPI application. Exposes read-only REST API over the PostgreSQL database and serves the `frontend/` static assets. No pipeline logic — safe to run concurrently with the pipeline.
 
 ### `main.py`
 Entrypoint — calls `configure_logging` then `run_pipeline`.
@@ -311,12 +309,7 @@ Entrypoint — calls `configure_logging` then `run_pipeline`.
 ---
 
 ## Useful SQL Queries
-
 ```sql
--- Run history
-SELECT started_at, duration_seconds, articles_enriched, articles_failed
-FROM pipeline_runs ORDER BY started_at DESC LIMIT 10;
-
 -- Pending articles
 SELECT count(*) FROM articles WHERE status = 'discovered';
 
