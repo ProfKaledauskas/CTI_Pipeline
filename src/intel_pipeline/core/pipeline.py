@@ -18,6 +18,7 @@ from ..config import (
     REQUEST_TIMEOUT,
     SITEMAP_DISCOVERY_INTERVAL_SECONDS,
     SITEMAP_FETCH_INTERVAL_SECONDS,
+    SITEMAP_SOURCE_FILE,
 )
 from ..db import (
     find_duplicate_primary,
@@ -122,6 +123,23 @@ def register_feed_endpoints(conn) -> None:
         count += 1
 
     logger.info("Registered %s feed endpoints", count)
+
+
+def register_sitemap_sources(conn) -> None:
+    if not SITEMAP_SOURCE_FILE.exists():
+        logger.warning("Sitemap source file not found: %s", SITEMAP_SOURCE_FILE)
+        return
+
+    site_urls = [normalize_url(item) for item in load_nonempty_lines(SITEMAP_SOURCE_FILE)]
+    count = 0
+
+    for site_url in site_urls:
+        if not site_url:
+            continue
+        _ensure_source(conn, url=site_url)
+        count += 1
+
+    logger.info("Registered %s sitemap-only sources", count)
 
 
 def ingest_feeds(conn, http_client: HttpClient) -> None:
@@ -406,6 +424,7 @@ def run_pipeline() -> None:
         )
 
         register_feed_endpoints(conn)
+        register_sitemap_sources(conn)
         ingest_feeds(conn, http_client)
         discover_sitemaps_for_sources(conn, http_client)
         ingest_sitemaps(conn, http_client)

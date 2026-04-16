@@ -7,6 +7,10 @@ FEED_FILE = Path(
     os.getenv("INTEL_FEED_FILE", str(BASE_DIR / "Resources" / "working_sources.txt"))
 )
 
+SITEMAP_SOURCE_FILE = Path(
+    os.getenv("INTEL_SITEMAP_SOURCE_FILE", str(BASE_DIR / "Resources" / "urls_without_rss.txt"))
+)
+
 DB_HOST = os.getenv("INTEL_DB_HOST", "127.0.0.1")
 DB_PORT = int(os.getenv("INTEL_DB_PORT", "5432"))
 DB_NAME = os.getenv("INTEL_DB_NAME", "intel_pipeline")
