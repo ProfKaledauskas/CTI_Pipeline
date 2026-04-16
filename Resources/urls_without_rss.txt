@@ -1,15 +1,9 @@
 https://www.darktrace.com/
 https://therecord.media/
-https://packetstorm.news/
 https://securityaffairs.com/
 https://www.cisa.gov/
 https://www.infosecurity-magazine.com/
-https://www.ibm.com/think/security
-https://isc.sans.edu/diaryarchive.html
 https://therecord.media/news/cybercrime
-https://www.rubaltic.ru/
-https://cyberconflicts.cyberpeaceinstitute.org/threats/timeline
-https://attack.mitre.org/
 https://www.mandiant.com/
 https://strikeready.com/news/
 https://www.trustwave.com/en-us/

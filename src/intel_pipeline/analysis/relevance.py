@@ -65,7 +65,7 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/design/",
             "/cars/",
             "/gaming/",
-            "/download/"
+            "/download/",
         ),
     ),
     # BleepingComputer - expired and irrelevant paths
@@ -84,19 +84,37 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/welcome-guide/",
         )
     ),
-        # PaloAlto - expired and irrelevant paths
-    "bleepingcomputer.com": SourceRule(
+    # PaloAlto - expired and irrelevant paths
+    "paloaltonetworks.com": SourceRule(
         blocked_article_path_prefixes=(
             "/resources/podcasts/",
             "/resources/ebooks/",
             "/prisma/",
             "/cortex/",
-            "/why-paloaltonetworks/"
-            "/network-security/"
-            "/cyberforce/"
-            "/cyberfit/"
+            "/why-paloaltonetworks/",
+            "/network-security/",
+            "/cyberforce/",
+            "/cyberfit/",
         )
     ),
+    # StrikeReady - expired and irrelevant paths
+    "strikeready.com": SourceRule(
+        blocked_article_path_prefixes=(
+            "/usecase/",
+            "/about/",
+            "/platform/",
+            "/resources/",
+            "/webinars/",
+            "/partners/",
+            "/careers/",
+            "/contact/",
+            "/contact/",
+            "/privacy/",
+            "/terms/",
+            "/careers/",
+        )
+    ),
+    
 }
 
 
