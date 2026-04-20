@@ -1,5 +1,8 @@
 from collections import Counter
+from datetime import datetime, timezone
 import logging
+
+MIN_ARTICLE_DATE = datetime(2020, 1, 1, tzinfo=timezone.utc)
 
 from .articles import extract_article
 from .feeds import parse_feed
@@ -186,6 +189,11 @@ def ingest_feeds(conn, http_client: HttpClient) -> None:
                 )
                 if filter_reason:
                     skipped_irrelevant += 1
+                    continue
+
+                if item.published_at and item.published_at < MIN_ARTICLE_DATE:
+                    skipped_irrelevant += 1
+                    logger.debug("Skipping old feed item: %s (%s)", item.url, item.published_at.date())
                     continue
 
                 existing = get_article_by_url(conn, item.url)
@@ -404,12 +412,18 @@ def enrich_pending_articles(conn, http_client: HttpClient, robots: RobotsCache) 
                 )
                 continue
 
+            resolved_date = extracted.published_at or article["published_at"]
+            if resolved_date and resolved_date < MIN_ARTICLE_DATE:
+                mark_article_error(conn, article_id=article["id"], error="article predates 2020 cutoff")
+                logger.info("Skipping pre-2020 article id=%s date=%s", article["id"], resolved_date.date())
+                continue
+
             mark_article_enriched(
                 conn,
                 article_id=article["id"],
                 canonical_url=extracted.canonical_url,
                 title=extracted.title or article["title"],
-                published_at=extracted.published_at or article["published_at"],
+                published_at=resolved_date,
                 article_text=text,
                 content_hash=content_hash,
                 indicators_json=json_dump(indicators),
