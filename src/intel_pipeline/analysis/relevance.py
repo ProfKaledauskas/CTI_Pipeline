@@ -2,6 +2,46 @@ from dataclasses import dataclass
 from urllib.parse import urlparse
 
 
+GLOBAL_BLOCKED_PATHS: frozenset[str] = frozenset({
+    "/about",
+    "/about/",
+    "/contact",
+    "/contact/",
+    "/contacts",
+    "/contacts/",
+    "/pricing",
+    "/pricing/",
+    "/careers",
+    "/careers/",
+    "/jobs",
+    "/jobs/",
+    "/privacy",
+    "/privacy/",
+    "/terms",
+    "/terms/",
+    "/terms-of-use",
+    "/terms-of-use/",
+    "/terms-of-service",
+    "/terms-of-service/",
+    "/advertise",
+    "/advertise/",
+    "/login",
+    "/login/",
+    "/signup",
+    "/signup/",
+    "/register",
+    "/register/",
+    "/newsletter",
+    "/newsletter/",
+    "/partners",
+    "/partners/",
+    "/legal",
+    "/legal/",
+    "/cookie-policy",
+    "/cookie-policy/",
+})
+
+
 @dataclass(frozen=True)
 class SourceRule:
     allowed_sitemap_keywords: tuple[str, ...] = ()
@@ -68,7 +108,7 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/download/",
         ),
     ),
-    # BleepingComputer - expired and irrelevant paths
+    # BleepingComputer — domain-specific noise paths (common paths handled globally)
     "bleepingcomputer.com": SourceRule(
         blocked_article_path_prefixes=(
             "/startups/",
@@ -76,15 +116,10 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/combofix/",
             "/write-for-bleepingcomputer/",
             "/chanelog/",
-            "/advertise/",
-            "/about/",
-            "/terms-of-use/",
-            "/privacy/",
-            "/contact/",
             "/welcome-guide/",
         )
     ),
-    # PaloAlto - expired and irrelevant paths
+    # PaloAlto — domain-specific irrelevant sections
     "paloaltonetworks.com": SourceRule(
         blocked_article_path_prefixes=(
             "/resources/podcasts/",
@@ -97,24 +132,15 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/cyberfit/",
         )
     ),
-    # StrikeReady - expired and irrelevant paths
+    # StrikeReady — domain-specific irrelevant sections
     "strikeready.com": SourceRule(
         blocked_article_path_prefixes=(
             "/usecase/",
-            "/about/",
             "/platform/",
             "/resources/",
             "/webinars/",
-            "/partners/",
-            "/careers/",
-            "/contact/",
-            "/contact/",
-            "/privacy/",
-            "/terms/",
-            "/careers/",
         )
     ),
-    
 }
 
 
@@ -141,6 +167,11 @@ def _get_rule(source_domain: str | None) -> SourceRule:
 
 def _contains_any(text: str, keywords: tuple[str, ...]) -> bool:
     return any(keyword in text for keyword in keywords)
+
+
+def _is_globally_blocked(path: str) -> bool:
+    # Exact match only — avoids blocking /about/threat-actors style paths
+    return path in GLOBAL_BLOCKED_PATHS or path.rstrip("/") in GLOBAL_BLOCKED_PATHS
 
 
 def sitemap_filter_reason(
@@ -171,8 +202,12 @@ def article_filter_reason(
     summary: str | None,
     source_domain: str | None,
 ) -> str | None:
-    rule = _get_rule(source_domain)
     path = urlparse(url).path.lower() or "/"
+
+    if _is_globally_blocked(path):
+        return "blocked by global path filter"
+
+    rule = _get_rule(source_domain)
 
     if (
         rule.blocked_article_path_prefixes
