@@ -19,3 +19,5 @@ https://www.schneier.com/feed/
 https://www.paloaltonetworks.com/blog/feed/
 https://www.levelblue.com/blogs/levelblue-blog/rss.xml
 https://kyivindependent.com/news-archive/rss/
+https://easydmarc.com/blog/feed
+https://www.fbi.gov/rss.xml

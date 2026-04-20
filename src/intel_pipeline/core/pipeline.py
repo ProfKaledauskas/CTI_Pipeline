@@ -42,7 +42,7 @@ from ..db import (
     upsert_endpoint,
     upsert_source,
 )
-from ..http import HttpClient
+from ..http import HttpClient, RobotsCache
 from ..utils import (
     base_url_from_url,
     domain_from_url,
@@ -258,7 +258,7 @@ def discover_sitemaps_for_sources(conn, http_client: HttpClient) -> None:
             logger.exception("Sitemap discovery failed for %s: %s", source["domain"], exc)
 
 
-def ingest_sitemaps(conn, http_client: HttpClient) -> None:
+def ingest_sitemaps(conn, http_client: HttpClient, robots: RobotsCache) -> None:
     endpoints = list_endpoints_due(conn, "sitemap", SITEMAP_FETCH_INTERVAL_SECONDS)
     logger.info("Due sitemap endpoints: %s", len(endpoints))
 
@@ -289,6 +289,11 @@ def ingest_sitemaps(conn, http_client: HttpClient) -> None:
 
             for item in items:
                 if not is_probably_content_url(item.url):
+                    continue
+
+                if not robots.is_allowed(item.url):
+                    logger.debug("robots.txt disallows sitemap article: %s", item.url)
+                    skipped_irrelevant += 1
                     continue
 
                 filter_reason = article_filter_reason(item.url, None, None, source_domain)
@@ -342,7 +347,7 @@ def ingest_sitemaps(conn, http_client: HttpClient) -> None:
             logger.exception("Sitemap failed: %s", endpoint["url"])
 
 
-def enrich_pending_articles(conn, http_client: HttpClient) -> None:
+def enrich_pending_articles(conn, http_client: HttpClient, robots: RobotsCache) -> None:
     pending_articles = get_pending_articles(conn, ENRICH_LIMIT_PER_RUN)
     logger.info("Pending articles for enrichment: %s", len(pending_articles))
 
@@ -370,6 +375,11 @@ def enrich_pending_articles(conn, http_client: HttpClient) -> None:
                 "Filtered article id=%s | url=%s | reason=%s",
                 article["id"], article["url"], filter_reason,
             )
+            continue
+
+        if not robots.is_allowed(article["url"]):
+            mark_article_filtered(conn, article_id=article["id"], reason="robots.txt disallow")
+            logger.info("robots.txt disallows enrichment: %s", article["url"])
             continue
 
         logger.info("Enriching: %s", article["url"])
@@ -423,12 +433,14 @@ def run_pipeline() -> None:
             min_seconds_between_requests_per_domain=MIN_SECONDS_BETWEEN_REQUESTS_PER_DOMAIN,
         )
 
+        robots = RobotsCache(http_client)
+
         register_feed_endpoints(conn)
         register_sitemap_sources(conn)
         ingest_feeds(conn, http_client)
         discover_sitemaps_for_sources(conn, http_client)
-        ingest_sitemaps(conn, http_client)
-        enrich_pending_articles(conn, http_client)
+        ingest_sitemaps(conn, http_client, robots)
+        enrich_pending_articles(conn, http_client, robots)
 
         counts = get_counts(conn)
         logger.info("Run complete: %s", counts)

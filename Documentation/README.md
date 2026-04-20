@@ -23,8 +23,10 @@ article text and extracted indicators, and stores everything in PostgreSQL.
 ## Capabilities
 
 - Read-only web UI with article feed, keyword search, and detail view
-- RSS/Atom feed ingestion
+- RSS/Atom feed ingestion from manually configured feed URLs
+- Sitemap-only ingestion for sites without feeds (no feed URL required)
 - Sitemap discovery via `robots.txt` and `/sitemap.xml`
+- robots.txt `Disallow` enforcement — blocked article URLs are skipped or filtered, not fetched
 - URL normalization and deduplication (tracking params stripped)
 - Content-hash deduplication — duplicate articles across different URLs are linked, not duplicated
 - Per-source relevance filtering (path-based and sitemap keyword rules)
@@ -48,7 +50,8 @@ Threat_Intelligence_Pipeline/
 ├── docker-compose.yaml
 ├── requirements.txt
 ├── Resources/
-│   └── working_sources.txt       # one feed URL per line
+│   ├── working_sources.txt       # one feed/atom URL per line
+│   └── urls_without_rss.txt      # one site base URL per line (no feed required)
 ├── Documentation/
 │   ├── README.md
 │   └── Flow.md
@@ -72,8 +75,9 @@ Threat_Intelligence_Pipeline/
     │   └── queries.py            # all PostgreSQL operations
     ├── http/
     │   ├── client.py             # HttpClient (curl-cffi + retry)
-    │   └── rate_limit.py         # DomainRateLimiter
-    └── frontend/
+    │   ├── rate_limit.py         # DomainRateLimiter
+    │   └── robots.py             # RobotsCache (protego-based, per-domain)
+    └── web/
         └── server.py             # FastAPI app + REST API
 ```
 
@@ -118,10 +122,14 @@ GRANT ALL PRIVILEGES ON DATABASE intel_pipeline TO intel;
 
 Schema is created automatically on first run by `init_db()`.
 
-### 4. Feed sources
+### 4. Sources
 
-Add feed URLs to `Resources/working_sources.txt` — one per line.
-Lines starting with `#` and blank lines are ignored.
+**Sites with feeds** — add feed/atom URLs to `Resources/working_sources.txt`, one per line.
+
+**Sites without feeds** — add site base URLs to `Resources/urls_without_rss.txt`, one per line.
+The pipeline will discover sitemaps for these automatically via `robots.txt`.
+
+Lines starting with `#` and blank lines are ignored in both files.
 
 ---
 
@@ -170,12 +178,14 @@ Static assets (`frontend/`) are served under `/static/`.
 ### What one run does
 
 1. Initialize schema
-2. Register feed endpoints from feed file
-3. Fetch due feeds → discover article URLs
-4. Discover sitemaps per source (via `robots.txt`)
-5. Fetch due sitemaps → discover more article URLs
-6. Enrich pending articles: fetch HTML, extract text + indicators
-7. Deduplicate by content hash — link duplicates to primary
+2. Register feed endpoints from `working_sources.txt`
+3. Register sitemap-only sources from `urls_without_rss.txt`
+4. Fetch due feeds → discover article URLs
+5. Discover sitemaps for all sources (via `robots.txt` + `/sitemap.xml` fallback)
+6. Fetch due sitemaps → discover more article URLs (robots.txt Disallow applied per URL)
+7. Enrich pending articles: robots.txt check → fetch HTML → extract text + indicators
+8. Deduplicate by content hash — link duplicates to primary
+
 ---
 
 ## Configuration
@@ -185,6 +195,7 @@ All settings via environment variables. Defaults work for local dev.
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `INTEL_FEED_FILE` | `Resources/working_sources.txt` | Feed URL list |
+| `INTEL_SITEMAP_SOURCE_FILE` | `Resources/urls_without_rss.txt` | Sitemap-only site list |
 | `INTEL_WEB_HOST` | `127.0.0.1` | Web server bind host (uvicorn) |
 | `INTEL_WEB_PORT` | `8000` | Web server bind port (uvicorn) |
 | `INTEL_DB_HOST` | `127.0.0.1` | PostgreSQL host |
@@ -214,19 +225,21 @@ Fetch intervals (hardcoded):
 
 ## Database Overview
 
-Four tables, created automatically.
+Three tables, created automatically.
 
 ### `sources`
-Known domains/publishers.
+Known domains/publishers. Created from both feed ingestion and `urls_without_rss.txt` registration.
 
 Key columns: `id`, `domain` (unique), `base_url`, `name`, `last_sitemap_discovery_at`
 
 ### `discovery_endpoints`
 Feed and sitemap URLs with fetch history.
 
-Key columns: `id`, `source_id`, `endpoint_type` (feed|sitemap), `url`, `last_checked_at`, `last_success_at`, `last_error`
+Key columns: `id`, `source_id`, `endpoint_type` (`feed` | `sitemap`), `url`, `last_checked_at`, `last_success_at`, `last_error`
 
 Unique on: `(endpoint_type, url)`
+
+Note: sites from `urls_without_rss.txt` have no endpoint row until sitemap discovery runs and finds their sitemap URLs.
 
 ### `articles`
 Discovered and enriched article records.
@@ -242,17 +255,17 @@ Discovered and enriched article records.
 | `indicators_json` | `{"cves":[], "ips":[], "emails":[], "hashes":[]}` |
 | `discovered_via_json` | `["feed"]` / `["sitemap"]` / `["feed","sitemap"]` |
 | `discovery_sources_json` | Endpoint URLs that found this article |
-| `error` | Last error message |
+| `error` | Last error message or filter reason |
 
 Article lifecycle:
 ```
-discovered → enriched                   success
-discovered → error                      fetch/extraction failure, retried next run
-discovered → error  FILTERED:...        relevance rule matched, not retried
-enriched   + canonical_id set           duplicate — points to primary, text stored once
+discovered → enriched                        success
+discovered → error                           fetch/extraction failure, retried next run
+discovered → filtered  (blocked article path, robots.txt disallow, ...)   not retried
+enriched   + canonical_id set                duplicate — points to primary, text stored once
 ```
 
-Permanent errors (not retried): `HTTP 404`, `HTTP 410`, `FILTERED:*`
+Permanent errors (not retried): `HTTP 404`, `HTTP 410`, `filtered`
 
 Indexes: `status`, `published_at`, `content_hash`, `canonical_id`, compound `(status, published_at DESC)`
 
@@ -261,44 +274,60 @@ Indexes: `status`, `published_at`, `content_hash`, `canonical_id`, compound `(st
 ## Module Reference
 
 ### `config.py`
-All runtime constants from environment variables.
+All runtime constants from environment variables. Includes `FEED_FILE` and `SITEMAP_SOURCE_FILE`.
 
 ### `utils.py`
 - `configure_logging` — JSON formatter to stdout
 - `normalize_url` — strips tracking params, lowercases, removes trailing slash
 - `is_probably_content_url` — filters non-article URLs (images, PDFs, tag pages, etc.)
-- `HttpClient` — `curl_cffi` session with rate limiting and retry (exponential backoff on 5xx/network errors; hard fail on 404/410)
 - `domain_from_url`, `base_url_from_url`, `sha256_text`, `json_dump`, `json_load_list`
 
-### `rate_limit.py`
+### `http/client.py`
+`HttpClient` — `curl_cffi` session with rate limiting and retry (exponential backoff on 5xx/network errors; hard fail on 404/410).
+
+### `http/rate_limit.py`
 `DomainRateLimiter` — enforces minimum delay between requests per domain.
 
-### `db.py`
-All PostgreSQL operations: schema init, upserts, state transitions, `find_duplicate_primary`, `insert_pipeline_run`.
+### `http/robots.py`
+`RobotsCache` — fetches and parses `robots.txt` once per domain per pipeline run using `protego`.
+Supports wildcards (`*`) and end anchors (`$`) in Disallow rules. Defaults to allow-all if robots.txt is unreachable.
 
-### `feeds.py`
+`is_allowed(url)` — returns `False` if the URL matches a `Disallow` rule for `User-agent: *`.
+
+robots.txt is **not** checked for:
+- Feed endpoint URLs (manually configured subscriptions)
+- Sitemap endpoint URLs (discovered from robots.txt itself)
+
+robots.txt **is** checked for:
+- Article URLs discovered from sitemaps (before upsert)
+- Article URLs during enrichment (before HTTP fetch)
+
+### `db/queries.py`
+All PostgreSQL operations: schema init, upserts, state transitions, `find_duplicate_primary`.
+
+### `core/feeds.py`
 Parses RSS/Atom bytes into `FeedParseResult` / `FeedItem` via `feedparser`.
 
-### `sitemaps.py`
-- `discover_sitemap_endpoints` — reads `robots.txt`, falls back to `/sitemap.xml`
-- `iter_sitemap_urls` — walks sitemapindex/urlset trees recursively, handles gzip
+### `core/sitemaps.py`
+- `discover_sitemap_endpoints` — reads `robots.txt` for `Sitemap:` lines, falls back to `/sitemap.xml`
+- `iter_sitemap_urls` — walks sitemapindex/urlset trees recursively, handles gzip and plaintext sitemaps
 
-### `articles.py`
+### `core/articles.py`
 Extracts article text and metadata from HTML via `trafilatura`. Returns `ArticleExtractionResult`.
 
-### `indicators.py`
+### `analysis/indicators.py`
 Regex extraction of CVEs, IPv4s, emails, hashes (MD5/SHA-1/SHA-256).
 
-### `relevance.py`
+### `analysis/relevance.py`
 Per-source `SourceRule` dataclass controlling:
 - `allowed/blocked_sitemap_keywords`
 - `allowed/blocked_article_path_prefixes`
 - `required/blocked_text_keywords`
 
-Sources without a rule pass through unfiltered. Current rules: `microsoft.com`, `theguardian.com`, `gizmodo.com`.
+Sources without a rule pass through unfiltered. Current rules: `microsoft.com`, `theguardian.com`, `thecyberwire.com`, `gizmodo.com`, `bleepingcomputer.com`, `paloaltonetworks.com`, `strikeready.com`.
 
-### `pipeline.py`
-Orchestrates all stages, tracks run metrics. See `Flow.md` for full call tree.
+### `core/pipeline.py`
+Orchestrates all stages. See `Flow.md` for the full call tree.
 
 ### `web/server.py`
 FastAPI application. Exposes read-only REST API over the PostgreSQL database and serves the `frontend/` static assets. No pipeline logic — safe to run concurrently with the pipeline.
@@ -309,9 +338,13 @@ Entrypoint — calls `configure_logging` then `run_pipeline`.
 ---
 
 ## Useful SQL Queries
+
 ```sql
 -- Pending articles
 SELECT count(*) FROM articles WHERE status = 'discovered';
+
+-- Filtered articles and their reasons
+SELECT url, error FROM articles WHERE status = 'filtered' ORDER BY first_seen_at DESC LIMIT 20;
 
 -- Duplicate groups
 SELECT canonical_id, count(*) AS dupe_count
@@ -333,4 +366,11 @@ WHERE status = 'error' ORDER BY fetched_at DESC LIMIT 20;
 SELECT url, indicators_json FROM articles
 WHERE indicators_json LIKE '%CVE%' AND status = 'enriched'
 ORDER BY published_at DESC;
+
+-- Delete all data for a domain
+DELETE FROM articles
+WHERE source_id = (SELECT id FROM sources WHERE domain = 'example.com');
+DELETE FROM discovery_endpoints
+WHERE source_id = (SELECT id FROM sources WHERE domain = 'example.com');
+DELETE FROM sources WHERE domain = 'example.com';
 ```
