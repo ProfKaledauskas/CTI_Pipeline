@@ -14,7 +14,7 @@
         --accent: #f85149;
         --accent2: #58a6ff;
         --text: #c9d1d9;
-        --muted: #8b949e;
+        --muted: #747474;
         --green: #11e918;
         --yellow: #fff700;
         --red: #f01206;
@@ -66,8 +66,8 @@
         border: 1px solid var(--border);
         border-radius: var(--radius);
         color: var(--text);
-        padding: 11px 76px;
-        font-size: 0.9rem;
+        padding: 9px 10px;
+        font-size: 1rem;
         outline: none;
         transition: border-color 0.15s;
     }
