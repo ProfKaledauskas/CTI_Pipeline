@@ -87,22 +87,7 @@ def init_db(conn: psycopg.Connection) -> None:
     CREATE INDEX IF NOT EXISTS idx_articles_canonical_id
         ON articles(canonical_id);
 
-    -- Migrate status CHECK constraint to include 'filtered' on existing DBs
-    DO $$
-    BEGIN
-        IF EXISTS (
-            SELECT 1 FROM information_schema.table_constraints
-            WHERE table_name = 'articles'
-              AND constraint_type = 'CHECK'
-              AND constraint_name = 'articles_status_check'
-        ) THEN
-            ALTER TABLE articles DROP CONSTRAINT articles_status_check;
-            ALTER TABLE articles ADD CONSTRAINT articles_status_check
-                CHECK (status IN ('discovered', 'enriched', 'error', 'filtered'));
-        END IF;
-    END$$;
-
-    -- Migrate status CHECK constraint to include 'outdated'
+    -- Ensure status CHECK constraint includes all valid statuses
     DO $$
     BEGIN
         ALTER TABLE articles DROP CONSTRAINT IF EXISTS articles_status_check;

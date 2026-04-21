@@ -141,6 +141,18 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/webinars/",
         )
     ),
+    # FBI — only the cyber division is relevant
+    "fbi.gov": SourceRule(
+        allowed_article_path_prefixes=(
+            "/investigate/cyber",
+        ),
+    ),
+    # CSIS — only analysis reports are relevant
+    "csis.org": SourceRule(
+        allowed_article_path_prefixes=(
+            "/analysis/",
+        ),
+    ),
 }
 
 
