@@ -18,8 +18,42 @@
       <button class="btn" onclick="doSearch()">Search</button>
       <button class="btn btn-ghost" onclick="clearSearch()">Clear</button>
       <button class="btn btn-ghost" id="refreshBtn" onclick="refreshFeed()" title="Refresh feed">&#8635; Refresh</button>
+      <button class="btn btn-add" onclick="openAddSource()" title="Add new source">+ Add Source</button>
     </div>
   </header>
+
+  <!-- Add Source Modal -->
+  <div id="addSourceOverlay" class="modal-overlay" onclick="closeAddSource(event)">
+    <div class="modal">
+      <div class="modal-header">
+        <span class="modal-title">Add New Source</span>
+        <button class="modal-close" onclick="closeAddSource()">&times;</button>
+      </div>
+      <div class="modal-body">
+        <label class="modal-label">URL <span style="color:var(--muted);font-size:0.75rem">(feed URL or site base URL)</span></label>
+        <input id="addSourceUrl" class="modal-input" type="url" placeholder="https://example.com/feed.xml" />
+
+        <label class="modal-label" style="margin-top:12px">Type</label>
+        <select id="addSourceType" class="modal-input">
+          <option value="feed">Feed (RSS / Atom)</option>
+          <option value="sitemap">Sitemap-only site</option>
+        </select>
+
+        <label class="modal-label" style="margin-top:12px">Name <span style="color:var(--muted);font-size:0.75rem">(optional)</span></label>
+        <input id="addSourceName" class="modal-input" type="text" placeholder="e.g. Krebs on Security" />
+
+        <div id="addSourceMsg" class="modal-msg"></div>
+
+        <div class="modal-divider"></div>
+        <label class="modal-label">Existing Sources</label>
+        <div id="sourceList" class="source-list"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" onclick="closeAddSource()">Cancel</button>
+        <button class="btn" id="addSourceSubmit" onclick="submitAddSource()">Add Source</button>
+      </div>
+    </div>
+  </div>
   <div class="stats-bar" id="statsBar">Loading stats…</div>
   <div class="main">
     <!-- Feed column -->

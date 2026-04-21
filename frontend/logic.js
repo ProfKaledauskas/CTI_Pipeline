@@ -12,6 +12,10 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("searchInput").addEventListener("keydown", e => {
         if (e.key === "Enter") doSearch();
     });
+
+    document.addEventListener("keydown", e => {
+        if (e.key === "Escape") document.getElementById("addSourceOverlay").classList.remove("open");
+    });
 });
 
 // ── Sources ───────────────────────────────────────────────────────────────
@@ -256,6 +260,127 @@ function renderDetail(a) {
         ${canonicalNote}
       </div>
     `;
+}
+
+// ── Add Source Modal ──────────────────────────────────────────────────────
+async function openAddSource() {
+    document.getElementById("addSourceUrl").value = "";
+    document.getElementById("addSourceName").value = "";
+    document.getElementById("addSourceType").value = "feed";
+    document.getElementById("addSourceMsg").textContent = "";
+    document.getElementById("addSourceMsg").className = "modal-msg";
+    document.getElementById("addSourceOverlay").classList.add("open");
+    document.getElementById("addSourceUrl").focus();
+    await renderSourceList();
+}
+
+function closeAddSource(e) {
+    if (e && e.target !== document.getElementById("addSourceOverlay")) return;
+    document.getElementById("addSourceOverlay").classList.remove("open");
+}
+
+async function submitAddSource() {
+    const url = document.getElementById("addSourceUrl").value.trim();
+    const name = document.getElementById("addSourceName").value.trim();
+    const source_type = document.getElementById("addSourceType").value;
+    const msg = document.getElementById("addSourceMsg");
+    const btn = document.getElementById("addSourceSubmit");
+
+    if (!url) {
+        msg.textContent = "URL is required.";
+        msg.className = "modal-msg msg-error";
+        return;
+    }
+
+    btn.disabled = true;
+    btn.textContent = "Adding…";
+    msg.textContent = "";
+    msg.className = "modal-msg";
+
+    try {
+        const r = await fetch("/api/sources", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url, name, source_type }),
+        });
+        const data = await r.json();
+        if (!r.ok) {
+            msg.textContent = data.detail || "Failed to add source.";
+            msg.className = "modal-msg msg-error";
+        } else {
+            msg.textContent = `Source "${data.source.name}" added as ${data.registered_as}.`;
+            msg.className = "modal-msg msg-ok";
+            document.getElementById("addSourceUrl").value = "";
+            document.getElementById("addSourceName").value = "";
+            await reloadSources();
+            await renderSourceList();
+        }
+    } catch (err) {
+        msg.textContent = "Network error: " + err.message;
+        msg.className = "modal-msg msg-error";
+    } finally {
+        btn.disabled = false;
+        btn.textContent = "Add Source";
+    }
+}
+
+async function deleteSource(id, name) {
+    if (!confirm(`Remove source "${name}" and all its discovery endpoints?\n\nArticles already ingested will NOT be deleted.`)) return;
+    try {
+        const r = await fetch(`/api/sources/${id}`, { method: "DELETE" });
+        if (!r.ok) {
+            const d = await r.json().catch(() => ({}));
+            alert(d.detail || "Failed to remove source.");
+            return;
+        }
+        await reloadSources();
+        await renderSourceList();
+        const msg = document.getElementById("addSourceMsg");
+        msg.textContent = `Source "${name}" removed.`;
+        msg.className = "modal-msg msg-ok";
+    } catch (err) {
+        alert("Network error: " + err.message);
+    }
+}
+
+async function renderSourceList() {
+    const container = document.getElementById("sourceList");
+    container.innerHTML = `<div style="color:var(--muted);font-size:0.78rem">Loading…</div>`;
+    try {
+        const r = await fetch("/api/sources");
+        if (!r.ok) throw new Error();
+        const sources = await r.json();
+        if (!sources.length) {
+            container.innerHTML = `<div style="color:var(--muted);font-size:0.78rem">No sources registered.</div>`;
+            return;
+        }
+        container.innerHTML = sources.map(s => `
+            <div class="source-row">
+                <span class="source-row-name">${escHtml(s.name || s.domain)}</span>
+                <span class="source-row-count">${(s.article_count || 0).toLocaleString()} articles</span>
+                <button class="btn-remove" onclick="deleteSource(${s.id}, ${JSON.stringify(s.name || s.domain)})" title="Remove source">&times;</button>
+            </div>`).join("");
+    } catch {
+        container.innerHTML = `<div style="color:var(--red);font-size:0.78rem">Failed to load sources.</div>`;
+    }
+}
+
+async function reloadSources() {
+    try {
+        const r = await fetch("/api/sources");
+        if (!r.ok) return;
+        const sources = await r.json();
+        const sel = document.getElementById("sourceFilter");
+        const current = sel.value;
+        while (sel.options.length > 1) sel.remove(1);
+        for (const s of sources) {
+            const opt = document.createElement("option");
+            opt.value = s.id;
+            opt.textContent = s.name || s.domain;
+            sel.appendChild(opt);
+        }
+        sel.value = current;
+    } catch { }
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────

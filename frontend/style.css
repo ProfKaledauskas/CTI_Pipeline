@@ -456,3 +456,175 @@
         color: var(--muted);
         font-size: 0.88rem;
     }
+
+    /* ── Add Source button ────────────────────────────────────────── */
+    .btn-add {
+        background: transparent;
+        border: 1px solid var(--accent2);
+        color: var(--accent2);
+        font-family: 'Nimbus Mono PS', 'Courier New', monospace;
+    }
+
+    .btn-add:hover {
+        background: var(--accent2);
+        color: #000;
+        opacity: 1;
+    }
+
+    /* ── Modal ────────────────────────────────────────────────────── */
+    .modal-overlay {
+        display: none;
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.65);
+        z-index: 200;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .modal-overlay.open {
+        display: flex;
+    }
+
+    .modal {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        width: 420px;
+        max-width: 95vw;
+        box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+    }
+
+    .modal-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 14px 18px;
+        border-bottom: 1px solid var(--border);
+    }
+
+    .modal-title {
+        font-family: 'Nimbus Mono PS', 'Courier New', monospace;
+        font-size: 0.9rem;
+        font-weight: 700;
+        color: var(--text);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+    }
+
+    .modal-close {
+        background: none;
+        border: none;
+        color: var(--muted);
+        font-size: 1.3rem;
+        cursor: pointer;
+        line-height: 1;
+        padding: 0 4px;
+    }
+
+    .modal-close:hover {
+        color: var(--text);
+    }
+
+    .modal-body {
+        padding: 18px;
+        display: flex;
+        flex-direction: column;
+    }
+
+    .modal-label {
+        font-size: 0.78rem;
+        color: var(--muted);
+        margin-bottom: 5px;
+        font-family: 'Nimbus Mono PS', 'Courier New', monospace;
+    }
+
+    .modal-input {
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        color: var(--text);
+        padding: 8px 10px;
+        font-size: 0.88rem;
+        outline: none;
+        width: 100%;
+        color-scheme: dark;
+        font-family: inherit;
+    }
+
+    .modal-input:focus {
+        border-color: var(--accent2);
+    }
+
+    .modal-msg {
+        margin-top: 12px;
+        font-size: 0.8rem;
+        min-height: 18px;
+        font-family: 'Nimbus Mono PS', 'Courier New', monospace;
+    }
+
+    .msg-error { color: var(--red); }
+    .msg-ok    { color: var(--green); }
+
+    .modal-footer {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        padding: 12px 18px;
+        border-top: 1px solid var(--border);
+    }
+
+    .modal-divider {
+        border: none;
+        border-top: 1px solid var(--border);
+        margin: 16px 0 12px;
+    }
+
+    .source-list {
+        max-height: 200px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+    }
+
+    .source-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 8px;
+        border-radius: var(--radius);
+        background: var(--bg);
+        border: 1px solid var(--border);
+    }
+
+    .source-row-name {
+        flex: 1;
+        font-size: 0.82rem;
+        color: var(--text);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .source-row-count {
+        font-size: 0.72rem;
+        color: var(--muted);
+        white-space: nowrap;
+        font-family: 'Nimbus Mono PS', 'Courier New', monospace;
+    }
+
+    .btn-remove {
+        background: none;
+        border: none;
+        color: var(--muted);
+        font-size: 1.1rem;
+        line-height: 1;
+        cursor: pointer;
+        padding: 0 2px;
+        flex-shrink: 0;
+    }
+
+    .btn-remove:hover {
+        color: var(--red);
+    }

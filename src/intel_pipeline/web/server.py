@@ -15,9 +15,11 @@ import psycopg
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
 from .. import config
 from ..db import get_connection
+from ..utils import domain_from_url, base_url_from_url, normalize_url
 
 logger = logging.getLogger(__name__)
 
@@ -229,6 +231,97 @@ def get_article(article_id: int):
             article[dt_field] = article[dt_field].isoformat()
 
     return article
+
+
+class AddSourceRequest(BaseModel):
+    url: str
+    name: Optional[str] = None
+    source_type: str = "feed"  # "feed" or "sitemap"
+
+
+@app.post("/api/sources", status_code=201)
+def add_source(body: AddSourceRequest):
+    """Register a new feed or sitemap-only source."""
+    url = normalize_url(body.url.strip())
+    if not url:
+        raise HTTPException(status_code=400, detail="URL is required")
+
+    source_type = body.source_type.strip().lower()
+    if source_type not in ("feed", "sitemap"):
+        raise HTTPException(status_code=400, detail="source_type must be 'feed' or 'sitemap'")
+
+    domain = domain_from_url(url)
+    base_url = base_url_from_url(url)
+    name = (body.name or "").strip() or domain
+
+    upsert_source_sql = """
+        INSERT INTO sources (name, domain, base_url)
+        VALUES (%s, %s, %s)
+        ON CONFLICT (domain) DO UPDATE SET
+            name = COALESCE(NULLIF(EXCLUDED.name, ''), sources.name),
+            base_url = COALESCE(NULLIF(EXCLUDED.base_url, ''), sources.base_url),
+            updated_at = NOW()
+        RETURNING *
+    """
+    upsert_endpoint_sql = """
+        INSERT INTO discovery_endpoints (source_id, endpoint_type, url)
+        VALUES (%s, %s, %s)
+        ON CONFLICT (endpoint_type, url) DO UPDATE SET
+            source_id = COALESCE(EXCLUDED.source_id, discovery_endpoints.source_id),
+            updated_at = NOW()
+        RETURNING id
+    """
+
+    try:
+        with _get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(upsert_source_sql, (name, domain, base_url))
+                source = dict(cur.fetchone())
+
+                if source_type == "feed":
+                    cur.execute(upsert_endpoint_sql, (source["id"], "feed", url))
+                else:
+                    # sitemap-only: register the base URL as source; sitemap discovery happens next pipeline run
+                    pass
+
+            conn.commit()
+    except Exception as exc:
+        logger.error("DB error adding source: %s", exc)
+        raise HTTPException(status_code=500, detail="Database error")
+
+    for dt_field in ("created_at", "updated_at", "last_sitemap_discovery_at"):
+        if source.get(dt_field):
+            source[dt_field] = source[dt_field].isoformat()
+
+    return {"source": source, "registered_as": source_type}
+
+
+@app.delete("/api/sources/{source_id}", status_code=200)
+def remove_source(source_id: int):
+    """Remove a source and its discovery endpoints. Articles are kept."""
+    check_sql = "SELECT id, name FROM sources WHERE id = %s"
+    null_articles_sql = "UPDATE articles SET source_id = NULL WHERE source_id = %s"
+    delete_endpoints_sql = "DELETE FROM discovery_endpoints WHERE source_id = %s"
+    delete_source_sql = "DELETE FROM sources WHERE id = %s"
+
+    try:
+        with _get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(check_sql, (source_id,))
+                row = cur.fetchone()
+                if not row:
+                    raise HTTPException(status_code=404, detail="Source not found")
+                cur.execute(null_articles_sql, (source_id,))
+                cur.execute(delete_endpoints_sql, (source_id,))
+                cur.execute(delete_source_sql, (source_id,))
+            conn.commit()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("DB error removing source %d: %s", source_id, exc)
+        raise HTTPException(status_code=500, detail="Database error")
+
+    return {"deleted": source_id}
 
 
 @app.get("/api/stats")
