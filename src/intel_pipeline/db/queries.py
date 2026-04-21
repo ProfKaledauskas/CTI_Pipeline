@@ -53,7 +53,7 @@ def init_db(conn: psycopg.Connection) -> None:
         discovered_via_json TEXT NOT NULL DEFAULT '[]',
         discovery_sources_json TEXT NOT NULL DEFAULT '[]',
         status TEXT NOT NULL DEFAULT 'discovered'
-            CHECK (status IN ('discovered', 'enriched', 'error', 'filtered')),
+            CHECK (status IN ('discovered', 'enriched', 'error', 'filtered', 'outdated')),
         error TEXT,
         first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -100,6 +100,14 @@ def init_db(conn: psycopg.Connection) -> None:
             ALTER TABLE articles ADD CONSTRAINT articles_status_check
                 CHECK (status IN ('discovered', 'enriched', 'error', 'filtered'));
         END IF;
+    END$$;
+
+    -- Migrate status CHECK constraint to include 'outdated'
+    DO $$
+    BEGIN
+        ALTER TABLE articles DROP CONSTRAINT IF EXISTS articles_status_check;
+        ALTER TABLE articles ADD CONSTRAINT articles_status_check
+            CHECK (status IN ('discovered', 'enriched', 'error', 'filtered', 'outdated'));
     END$$;
     """
 
@@ -563,6 +571,25 @@ def mark_article_error(
 
     with conn.cursor() as cur:
         cur.execute(query, (error[:3000], article_id))
+    conn.commit()
+
+
+def mark_article_outdated(
+    conn: psycopg.Connection,
+    *,
+    article_id: int,
+    title: str | None = None,
+) -> None:
+    query = """
+    UPDATE articles
+    SET fetched_at = NOW(),
+        status = 'outdated',
+        title = COALESCE(%s, title)
+    WHERE id = %s
+    """
+
+    with conn.cursor() as cur:
+        cur.execute(query, (title, article_id))
     conn.commit()
 
 

@@ -41,7 +41,8 @@ async function loadStats() {
             `Enriched: <b style="color:var(--green)">${d.enriched.toLocaleString()}</b> &nbsp;|&nbsp; ` +
             `Discovered: <b style="color:var(--yellow)">${d.discovered.toLocaleString()}</b> &nbsp;|&nbsp; ` +
             `Errors: <b style="color:var(--red)">${d.error.toLocaleString()}</b> &nbsp;|&nbsp; ` +
-            `Filtered: <b style="color:var(--muted)">${d.filtered.toLocaleString()}</b>`;
+            `Filtered: <b style="color:var(--muted)">${d.filtered.toLocaleString()}</b> &nbsp;|&nbsp; ` +
+            `Outdated: <b style="color:var(--orange)">${(d.outdated ?? 0).toLocaleString()}</b>`;
     } catch { }
 }
 

@@ -15,9 +15,10 @@
         --accent2: #58a6ff;
         --text: #c9d1d9;
         --muted: #8b949e;
-        --green: #3fb950;
-        --yellow: #d29922;
-        --red: #f85149;
+        --green: #11e918;
+        --yellow: #fff700;
+        --red: #f01206;
+        --orange: #ff7700;
         --radius: 6px;
     }
 
@@ -209,6 +210,10 @@
 
     .dot-filtered {
         background: var(--muted);
+    }
+
+    .dot-outdated {
+        background: var(--orange);
     }
 
     .card-title {
@@ -421,6 +426,11 @@
     .badge-filtered {
         background: #1f2028;
         color: var(--muted);
+    }
+
+    .badge-outdated {
+        background: #2a1f0a;
+        color: var(--orange);
     }
 
     /* ── Loading / Error states ───────────────────────────────────── */

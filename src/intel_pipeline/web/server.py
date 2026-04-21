@@ -240,7 +240,8 @@ def get_stats():
             COUNT(*) FILTER (WHERE status = 'enriched')   AS enriched,
             COUNT(*) FILTER (WHERE status = 'discovered') AS discovered,
             COUNT(*) FILTER (WHERE status = 'error')      AS error,
-            COUNT(*) FILTER (WHERE status = 'filtered')   AS filtered
+            COUNT(*) FILTER (WHERE status = 'filtered')   AS filtered,
+            COUNT(*) FILTER (WHERE status = 'outdated')   AS outdated
         FROM articles
     """
     try:

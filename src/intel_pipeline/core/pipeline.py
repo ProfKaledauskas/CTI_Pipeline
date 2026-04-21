@@ -36,6 +36,7 @@ from ..db import (
     mark_article_duplicate,
     mark_article_enriched,
     mark_article_error,
+    mark_article_outdated,
     mark_article_filtered,
     mark_endpoint_error,
     mark_endpoint_success,
@@ -414,7 +415,7 @@ def enrich_pending_articles(conn, http_client: HttpClient, robots: RobotsCache) 
 
             resolved_date = extracted.published_at or article["published_at"]
             if resolved_date and resolved_date < MIN_ARTICLE_DATE:
-                mark_article_error(conn, article_id=article["id"], error="article predates 2020 cutoff")
+                mark_article_outdated(conn, article_id=article["id"], title=extracted.title or article.get("title"))
                 logger.info("Skipping pre-2020 article id=%s date=%s", article["id"], resolved_date.date())
                 continue
 
