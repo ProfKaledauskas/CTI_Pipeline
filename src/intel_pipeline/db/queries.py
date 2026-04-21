@@ -240,17 +240,21 @@ def mark_article_filtered(
     *,
     article_id: int,
     reason: str,
+    title: str | None = None,
+    published_at=None,
 ) -> None:
     query = """
     UPDATE articles
     SET fetched_at = NOW(),
         status = 'filtered',
-        error = %s
+        error = %s,
+        title = COALESCE(%s, title),
+        published_at = COALESCE(%s, published_at)
     WHERE id = %s
     """
 
     with conn.cursor() as cur:
-        cur.execute(query, (reason[:3000], article_id))
+        cur.execute(query, (reason[:3000], title, published_at, article_id))
     conn.commit()
 
 def upsert_endpoint(
@@ -564,17 +568,19 @@ def mark_article_outdated(
     *,
     article_id: int,
     title: str | None = None,
+    published_at=None,
 ) -> None:
     query = """
     UPDATE articles
     SET fetched_at = NOW(),
         status = 'outdated',
-        title = COALESCE(%s, title)
+        title = COALESCE(%s, title),
+        published_at = COALESCE(%s, published_at)
     WHERE id = %s
     """
 
     with conn.cursor() as cur:
-        cur.execute(query, (title, article_id))
+        cur.execute(query, (title, published_at, article_id))
     conn.commit()
 
 

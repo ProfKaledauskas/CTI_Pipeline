@@ -379,7 +379,13 @@ def enrich_pending_articles(conn, http_client: HttpClient, robots: RobotsCache) 
             article["url"], article["title"], article["summary"], source_domain,
         )
         if filter_reason:
-            mark_article_filtered(conn, article_id=article["id"], reason=filter_reason)
+            mark_article_filtered(
+                conn,
+                article_id=article["id"],
+                reason=filter_reason,
+                title=article.get("title"),
+                published_at=article.get("published_at"),
+            )
             logger.info(
                 "Filtered article id=%s | url=%s | reason=%s",
                 article["id"], article["url"], filter_reason,
@@ -387,7 +393,13 @@ def enrich_pending_articles(conn, http_client: HttpClient, robots: RobotsCache) 
             continue
 
         if not robots.is_allowed(article["url"]):
-            mark_article_filtered(conn, article_id=article["id"], reason="robots.txt disallow")
+            mark_article_filtered(
+                conn,
+                article_id=article["id"],
+                reason="robots.txt disallow",
+                title=article.get("title"),
+                published_at=article.get("published_at"),
+            )
             logger.info("robots.txt disallows enrichment: %s", article["url"])
             continue
 
@@ -415,7 +427,7 @@ def enrich_pending_articles(conn, http_client: HttpClient, robots: RobotsCache) 
 
             resolved_date = extracted.published_at or article["published_at"]
             if resolved_date and resolved_date < MIN_ARTICLE_DATE:
-                mark_article_outdated(conn, article_id=article["id"], title=extracted.title or article.get("title"))
+                mark_article_outdated(conn, article_id=article["id"], title=extracted.title or article.get("title"), published_at=resolved_date)
                 logger.info("Skipping pre-2020 article id=%s date=%s", article["id"], resolved_date.date())
                 continue
 

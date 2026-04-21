@@ -93,7 +93,7 @@ async function loadFeed(page) {
 }
 
 function renderCard(a) {
-    const title = a.title || "(no title)";
+    const title = a.title || (["outdated", "filtered"].includes(a.status) ? a.title : null ) || "(no title)";
     const source = a.source_name || a.source_domain || "Unknown";
     const dateStr = a.published_at
         ? new Date(a.published_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
@@ -181,11 +181,11 @@ async function selectArticle(id) {
 }
 
 function renderDetail(a) {
-    const title = a.title || "(no title)";
+    const title = a.title || (["outdated", "filtered"].includes(a.status) ? a.title : null) || "(no title)";
     const source = a.source_name || a.source_domain || "Unknown";
     const pubDate = a.published_at
         ? new Date(a.published_at).toLocaleString("en-GB")
-        : "Unknown";
+            : "Unknown";
     const fetchDate = a.fetched_at
         ? new Date(a.fetched_at).toLocaleString("en-GB")
         : "—";
