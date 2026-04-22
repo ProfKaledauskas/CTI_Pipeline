@@ -60,18 +60,13 @@ class PipelineManager:
         self._handler.setFormatter(logging.Formatter("%(name)s — %(message)s"))
 
     def _run(self, stop_event: threading.Event):
-        logging.disable(logging.NOTSET)
-        logging.Logger.manager.disable = logging.NOTSET
         attached = []
         for name in ("intel_pipeline", "src.intel_pipeline"):
             lg = logging.getLogger(name)
             lg.addHandler(self._handler)
             lg.setLevel(logging.INFO)
-            lg.propagate = True
-            lg.disabled = False
             attached.append(lg)
         try:
-            attached[0].info("Pipeline thread started")
             from ..core.pipeline import run_pipeline
             run_pipeline(stop_event=stop_event)
             with self._lock:
