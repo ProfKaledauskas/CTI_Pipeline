@@ -46,12 +46,31 @@ def index():
 
 @app.get("/api/sources")
 def list_sources():
-    """Return all sources for the filter dropdown."""
+    """Return all sources with per-source article stats for the UI."""
     sql = """
-        SELECT s.id, s.name, s.domain, COUNT(a.id) AS article_count
+        SELECT
+            s.id,
+            s.name,
+            s.domain,
+            s.base_url,
+            s.last_sitemap_discovery_at,
+            s.last_sitemap_discovery_error,
+            COUNT(a.id)                                              AS article_count,
+            COUNT(a.id) FILTER (WHERE a.status = 'enriched')        AS enriched_count,
+            COUNT(a.id) FILTER (WHERE a.status = 'discovered')      AS discovered_count,
+            COUNT(a.id) FILTER (WHERE a.status = 'error')           AS error_count,
+            COUNT(a.id) FILTER (WHERE a.status = 'filtered')        AS filtered_count,
+            COUNT(a.id) FILTER (WHERE a.status = 'outdated')        AS outdated_count,
+            MAX(a.published_at)                                      AS latest_article_at,
+            MAX(a.first_seen_at)                                     AS last_seen_at,
+            (SELECT COUNT(*) FROM discovery_endpoints de
+             WHERE de.source_id = s.id)                             AS endpoint_count,
+            (SELECT COUNT(*) FROM discovery_endpoints de
+             WHERE de.source_id = s.id AND de.last_error IS NOT NULL) AS endpoint_error_count
         FROM sources s
         LEFT JOIN articles a ON a.source_id = s.id
-        GROUP BY s.id, s.name, s.domain
+        GROUP BY s.id, s.name, s.domain, s.base_url,
+                 s.last_sitemap_discovery_at, s.last_sitemap_discovery_error
         ORDER BY s.name
     """
     try:
@@ -62,7 +81,15 @@ def list_sources():
     except Exception as exc:
         logger.error("DB error listing sources: %s", exc)
         raise HTTPException(status_code=500, detail="Database error")
-    return [dict(r) for r in rows]
+
+    result = []
+    for row in rows:
+        item = dict(row)
+        for dt_field in ("last_sitemap_discovery_at", "latest_article_at", "last_seen_at"):
+            if item.get(dt_field):
+                item[dt_field] = item[dt_field].isoformat()
+        result.append(item)
+    return result
 
 
 @app.get("/api/articles")

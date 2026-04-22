@@ -43,10 +43,6 @@
         <input id="addSourceName" class="modal-input" type="text" placeholder="e.g. Krebs on Security" />
 
         <div id="addSourceMsg" class="modal-msg"></div>
-
-        <div class="modal-divider"></div>
-        <label class="modal-label">Existing Sources</label>
-        <div id="sourceList" class="source-list"></div>
       </div>
       <div class="modal-footer">
         <button class="btn btn-ghost" onclick="closeAddSource()">Cancel</button>
@@ -54,54 +50,93 @@
       </div>
     </div>
   </div>
+
   <div class="stats-bar" id="statsBar">Loading stats…</div>
-  <div class="main">
-    <!-- Feed column -->
-    <div class="feed">
-      <div class="feed-controls">
-        <label style="font-size:0.82rem;color:var(--muted)">Status:</label>
-        <select id="statusFilter" onchange="loadFeed(1)">
-          <option value="enriched" selected>Enriched</option>
-          <option value="discovered">Discovered</option>
-          <option value="error">Error</option>
-          <option value="filtered">Filtered</option>
-          <option value="outdated">Outdated</option>
-        </select>
 
-        <label style="font-size:0.82rem;color:var(--muted)">Source:</label>
-        <select id="sourceFilter" onchange="loadFeed(1)">
-          <option value="">All sources</option>
-        </select>
+  <!-- Tab nav -->
+  <nav class="tab-nav">
+    <button class="tab-btn active" id="tab-feed" onclick="switchTab('feed')">Feed</button>
+    <button class="tab-btn" id="tab-sources" onclick="switchTab('sources')">Sources</button>
+  </nav>
 
-        <label style="font-size:0.82rem;color:var(--muted)">From:</label>
-        <input type="date" id="dateFrom" onchange="loadFeed(1)" />
+  <!-- Feed view -->
+  <div class="tab-view" id="view-feed">
+    <div class="main">
+      <div class="feed">
+        <div class="feed-controls">
+          <label style="font-size:0.82rem;color:var(--muted)">Status:</label>
+          <select id="statusFilter" onchange="loadFeed(1)">
+            <option value="enriched" selected>Enriched</option>
+            <option value="discovered">Discovered</option>
+            <option value="error">Error</option>
+            <option value="filtered">Filtered</option>
+            <option value="outdated">Outdated</option>
+          </select>
 
-        <label style="font-size:0.82rem;color:var(--muted)">To:</label>
-        <input type="date" id="dateTo" onchange="loadFeed(1)" />
+          <label style="font-size:0.82rem;color:var(--muted)">Source:</label>
+          <select id="sourceFilter" onchange="loadFeed(1)">
+            <option value="">All sources</option>
+          </select>
 
-        <label style="font-size:0.82rem;color:var(--muted)">Per page:</label>
-        <select id="pageSizeSelect" onchange="loadFeed(1)">
-          <option value="10">10</option>
-          <option value="20" selected>20</option>
-          <option value="50">50</option>
-        </select>
-        <span class="feed-label" id="feedLabel"></span>
+          <label style="font-size:0.82rem;color:var(--muted)">From:</label>
+          <input type="date" id="dateFrom" onchange="loadFeed(1)" />
+
+          <label style="font-size:0.82rem;color:var(--muted)">To:</label>
+          <input type="date" id="dateTo" onchange="loadFeed(1)" />
+
+          <label style="font-size:0.82rem;color:var(--muted)">Per page:</label>
+          <select id="pageSizeSelect" onchange="loadFeed(1)">
+            <option value="10">10</option>
+            <option value="20" selected>20</option>
+            <option value="50">50</option>
+          </select>
+          <span class="feed-label" id="feedLabel"></span>
+        </div>
+
+        <div id="articleList"></div>
+        <div class="pagination" id="pagination"></div>
       </div>
 
-      <div id="articleList"></div>
-
-      <div class="pagination" id="pagination"></div>
+      <!-- Detail column -->
+      <div class="detail" id="detailPanel">
+        <div class="detail-empty">
+          <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <path d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+          </svg>
+          <p>Select an article to view details</p>
+        </div>
+      </div>
     </div>
+  </div>
 
-    <!-- Detail column -->
-    <div class="detail" id="detailPanel">
-      <div class="detail-empty">
-        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-          <path
-            d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-        </svg>
-        <p>Select an article to view details</p>
-      </div>
+  <!-- Sources view -->
+  <div class="tab-view hidden" id="view-sources">
+    <div class="sources-toolbar">
+      <span class="sources-count" id="sourcesCount"></span>
+      <button class="btn btn-ghost" onclick="loadSourcesView()" title="Refresh">&#8635; Refresh</button>
+    </div>
+    <div class="sources-table-wrap">
+      <table class="sources-table" id="sourcesTable">
+        <thead>
+          <tr>
+            <th>Source</th>
+            <th class="num">Total</th>
+            <th class="num">Enriched</th>
+            <th class="num">Discovered</th>
+            <th class="num">Errors</th>
+            <th class="num">Filtered</th>
+            <th class="num">Endpoints</th>
+            <th>Latest Article</th>
+            <th>Last Seen</th>
+            <th>Sitemap Health</th>
+            <th>Remove Source </th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="sourcesBody">
+          <tr><td colspan="11" class="empty-state">Loading…</td></tr>
+        </tbody>
+      </table>
     </div>
   </div>
 </body>

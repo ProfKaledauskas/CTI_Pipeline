@@ -262,8 +262,89 @@ function renderDetail(a) {
     `;
 }
 
+// ── Tab switching ─────────────────────────────────────────────────────────
+function switchTab(tab) {
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+    document.querySelectorAll(".tab-view").forEach(v => v.classList.add("hidden"));
+    document.getElementById(`tab-${tab}`).classList.add("active");
+    document.getElementById(`view-${tab}`).classList.remove("hidden");
+    if (tab === "sources") loadSourcesView();
+}
+
+// ── Sources view ──────────────────────────────────────────────────────────
+async function loadSourcesView() {
+    const tbody = document.getElementById("sourcesBody");
+    tbody.innerHTML = `<tr><td colspan="11" class="empty-state"><span class="spinner"></span></td></tr>`;
+
+    try {
+        const r = await fetch("/api/sources");
+        if (!r.ok) throw new Error(r.statusText);
+        const sources = await r.json();
+
+        document.getElementById("sourcesCount").textContent =
+            `${sources.length} source${sources.length !== 1 ? "s" : ""}`;
+
+        if (!sources.length) {
+            tbody.innerHTML = `<tr><td colspan="11" class="empty-state">No sources registered.</td></tr>`;
+            return;
+        }
+
+        tbody.innerHTML = sources.map(s => {
+            const name = escHtml(s.name || s.domain);
+            const domain = escHtml(s.domain);
+            const total = (s.article_count || 0).toLocaleString();
+            const enriched = (s.enriched_count || 0).toLocaleString();
+            const discovered = (s.discovered_count || 0).toLocaleString();
+            const errors = s.error_count || 0;
+            const filtered = (s.filtered_count || 0).toLocaleString();
+            const endpoints = s.endpoint_count || 0;
+            const endpointErrors = s.endpoint_error_count || 0;
+
+            const latestArticle = s.latest_article_at
+                ? new Date(s.latest_article_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
+                : "—";
+            const lastSeen = s.last_seen_at
+                ? new Date(s.last_seen_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
+                : "—";
+
+            const errorCell = errors > 0
+                ? `<span style="color:var(--red);font-weight:700">${errors.toLocaleString()}</span>`
+                : `<span style="color:var(--muted)">0</span>`;
+
+            const endpointCell = endpointErrors > 0
+                ? `${endpoints} <span style="color:var(--red);font-size:0.72rem">(${endpointErrors} err)</span>`
+                : `${endpoints}`;
+
+            const sitemapHealth = s.last_sitemap_discovery_error
+                ? `<span class="health-badge health-err" title="${escHtml(s.last_sitemap_discovery_error)}">error</span>`
+                : s.last_sitemap_discovery_at
+                    ? `<span class="health-badge health-ok">ok</span>`
+                    : `<span class="health-badge health-none">pending</span>`;
+
+            return `<tr>
+                <td>
+                    <div class="src-name">${name}</div>
+                    <div class="src-domain"><a href="${escHtml(s.base_url)}" target="_blank" rel="noopener">${domain}</a></div>
+                </td>
+                <td class="num">${total}</td>
+                <td class="num" style="color:var(--green)">${enriched}</td>
+                <td class="num" style="color:var(--yellow)">${discovered}</td>
+                <td class="num">${errorCell}</td>
+                <td class="num" style="color:var(--muted)">${filtered}</td>
+                <td class="num">${endpointCell}</td>
+                <td class="date-cell">${latestArticle}</td>
+                <td class="date-cell">${lastSeen}</td>
+                <td>${sitemapHealth}</td>
+                <td><button class="btn-remove" onclick="deleteSource(${s.id}, ${JSON.stringify(s.name || s.domain)})" title="Remove source">&times;</button></td>
+            </tr>`;
+        }).join("");
+    } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="11" class="empty-state" style="color:var(--red)">Failed to load: ${err.message}</td></tr>`;
+    }
+}
+
 // ── Add Source Modal ──────────────────────────────────────────────────────
-async function openAddSource() {
+function openAddSource() {
     document.getElementById("addSourceUrl").value = "";
     document.getElementById("addSourceName").value = "";
     document.getElementById("addSourceType").value = "feed";
@@ -271,7 +352,6 @@ async function openAddSource() {
     document.getElementById("addSourceMsg").className = "modal-msg";
     document.getElementById("addSourceOverlay").classList.add("open");
     document.getElementById("addSourceUrl").focus();
-    await renderSourceList();
 }
 
 function closeAddSource(e) {
@@ -313,7 +393,6 @@ async function submitAddSource() {
             document.getElementById("addSourceUrl").value = "";
             document.getElementById("addSourceName").value = "";
             await reloadSources();
-            await renderSourceList();
         }
     } catch (err) {
         msg.textContent = "Network error: " + err.message;
@@ -334,34 +413,9 @@ async function deleteSource(id, name) {
             return;
         }
         await reloadSources();
-        await renderSourceList();
-        const msg = document.getElementById("addSourceMsg");
-        msg.textContent = `Source "${name}" removed.`;
-        msg.className = "modal-msg msg-ok";
+        await loadSourcesView();
     } catch (err) {
         alert("Network error: " + err.message);
-    }
-}
-
-async function renderSourceList() {
-    const container = document.getElementById("sourceList");
-    container.innerHTML = `<div style="color:var(--muted);font-size:0.78rem">Loading…</div>`;
-    try {
-        const r = await fetch("/api/sources");
-        if (!r.ok) throw new Error();
-        const sources = await r.json();
-        if (!sources.length) {
-            container.innerHTML = `<div style="color:var(--muted);font-size:0.78rem">No sources registered.</div>`;
-            return;
-        }
-        container.innerHTML = sources.map(s => `
-            <div class="source-row">
-                <span class="source-row-name">${escHtml(s.name || s.domain)}</span>
-                <span class="source-row-count">${(s.article_count || 0).toLocaleString()} articles</span>
-                <button class="btn-remove" onclick="deleteSource(${s.id}, ${JSON.stringify(s.name || s.domain)})" title="Remove source">&times;</button>
-            </div>`).join("");
-    } catch {
-        container.innerHTML = `<div style="color:var(--red);font-size:0.78rem">Failed to load sources.</div>`;
     }
 }
 
