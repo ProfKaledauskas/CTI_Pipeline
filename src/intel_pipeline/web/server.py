@@ -7,7 +7,9 @@ Run with:
 
 import json
 import logging
-from datetime import date
+import threading
+from collections import deque
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -25,6 +27,115 @@ logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Threat Intelligence Pipeline", version="1.0.0")
 
+
+# ---------------------------------------------------------------------------
+# Pipeline manager
+# ---------------------------------------------------------------------------
+
+class _WebLogHandler(logging.Handler):
+    """Captures log records into a fixed-size ring buffer for the UI."""
+    def __init__(self, buf: deque):
+        super().__init__()
+        self._buf = buf
+
+    def emit(self, record: logging.LogRecord):
+        self._buf.append({
+            "ts": datetime.fromtimestamp(record.created, tz=timezone.utc).isoformat(),
+            "level": record.levelname,
+            "msg": self.format(record),
+        })
+
+
+class PipelineManager:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self._stop_event: threading.Event | None = None
+        self._status = "idle"       # idle | running | stopping | done | error
+        self._started_at: str | None = None
+        self._finished_at: str | None = None
+        self._error: str | None = None
+        self._logs: deque = deque(maxlen=500)
+        self._handler = _WebLogHandler(self._logs)
+        self._handler.setFormatter(logging.Formatter("%(name)s — %(message)s"))
+
+    def _run(self, stop_event: threading.Event):
+        logging.disable(logging.NOTSET)
+        logging.Logger.manager.disable = logging.NOTSET
+        attached = []
+        for name in ("intel_pipeline", "src.intel_pipeline"):
+            lg = logging.getLogger(name)
+            lg.addHandler(self._handler)
+            lg.setLevel(logging.INFO)
+            lg.propagate = True
+            lg.disabled = False
+            attached.append(lg)
+        try:
+            attached[0].info("Pipeline thread started")
+            from ..core.pipeline import run_pipeline
+            run_pipeline(stop_event=stop_event)
+            with self._lock:
+                self._status = "idle" if stop_event.is_set() else "done"
+        except Exception as exc:
+            with self._lock:
+                self._status = "error"
+                self._error = str(exc)
+            logger.exception("Pipeline run failed: %s", exc)
+        finally:
+            for lg in attached:
+                lg.removeHandler(self._handler)
+            with self._lock:
+                self._finished_at = datetime.now(timezone.utc).isoformat()
+
+    def start(self) -> str:
+        with self._lock:
+            if self._thread and self._thread.is_alive():
+                return "already_running"
+            self._stop_event = threading.Event()
+            self._logs.clear()
+            self._status = "running"
+            self._error = None
+            self._started_at = datetime.now(timezone.utc).isoformat()
+            self._finished_at = None
+            self._thread = threading.Thread(
+                target=self._run, args=(self._stop_event,), daemon=True, name="pipeline"
+            )
+            self._thread.start()
+        return "started"
+
+    def stop(self) -> str:
+        with self._lock:
+            if not self._thread or not self._thread.is_alive():
+                return "not_running"
+            self._stop_event.set()
+            self._status = "stopping"
+        return "stopping"
+
+    def status(self) -> dict:
+        with self._lock:
+            return {
+                "status": self._status,
+                "started_at": self._started_at,
+                "finished_at": self._finished_at,
+                "error": self._error,
+            }
+
+    def logs(self, since_index: int = 0) -> dict:
+        with self._lock:
+            all_logs = list(self._logs)
+        return {
+            "logs": all_logs[since_index:],
+            "total": len(all_logs),
+        }
+
+
+_pipeline = PipelineManager()
+
+
+# ---------------------------------------------------------------------------
+# Routes
+# ---------------------------------------------------------------------------
+
 # Serve static frontend files
 _STATIC_DIR = Path(__file__).resolve().parent.parent.parent.parent / "frontend"
 app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
@@ -34,14 +145,37 @@ def _get_conn() -> psycopg.Connection:
     return get_connection(config.DATABASE_DSN)
 
 
-# ---------------------------------------------------------------------------
-# Routes
-# ---------------------------------------------------------------------------
-
-
 @app.get("/", include_in_schema=False)
 def index():
     return FileResponse(str(_STATIC_DIR / "index.html"))
+
+
+# ── Pipeline control ────────────────────────────────────────────────────────
+
+@app.post("/api/pipeline/start")
+def pipeline_start():
+    result = _pipeline.start()
+    if result == "already_running":
+        raise HTTPException(status_code=409, detail="Pipeline is already running")
+    return {"result": result}
+
+
+@app.post("/api/pipeline/stop")
+def pipeline_stop():
+    result = _pipeline.stop()
+    if result == "not_running":
+        raise HTTPException(status_code=409, detail="Pipeline is not running")
+    return {"result": result}
+
+
+@app.get("/api/pipeline/status")
+def pipeline_status():
+    return _pipeline.status()
+
+
+@app.get("/api/pipeline/logs")
+def pipeline_logs(since: int = Query(0, ge=0)):
+    return _pipeline.logs(since_index=since)
 
 
 @app.get("/api/sources")

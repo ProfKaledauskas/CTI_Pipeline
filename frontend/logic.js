@@ -269,6 +269,128 @@ function switchTab(tab) {
     document.getElementById(`tab-${tab}`).classList.add("active");
     document.getElementById(`view-${tab}`).classList.remove("hidden");
     if (tab === "sources") loadSourcesView();
+    if (tab === "pipeline") initPipelineTab();
+}
+
+// ── Pipeline ──────────────────────────────────────────────────────────────
+let _pipelinePollTimer = null;
+let _pipelineLogIndex = 0;
+
+function initPipelineTab() {
+    pollPipelineStatus();
+}
+
+async function pipelineStart() {
+    try {
+        const r = await fetch("/api/pipeline/start", { method: "POST" });
+        const d = await r.json();
+        if (!r.ok) { alert(d.detail || "Cannot start pipeline."); return; }
+        _pipelineLogIndex = 0;
+        document.getElementById("pipelineLog").innerHTML = "";
+        schedulePipelinePoll();
+        updatePipelineUI({ status: "running" });
+    } catch (err) { alert("Network error: " + err.message); }
+}
+
+async function pipelineStop() {
+    try {
+        const r = await fetch("/api/pipeline/stop", { method: "POST" });
+        const d = await r.json();
+        if (!r.ok) { alert(d.detail || "Cannot stop pipeline."); return; }
+        updatePipelineUI({ status: "stopping" });
+    } catch (err) { alert("Network error: " + err.message); }
+}
+
+async function pollPipelineStatus() {
+    try {
+        const [sr, lr] = await Promise.all([
+            fetch("/api/pipeline/status"),
+            fetch(`/api/pipeline/logs?since=${_pipelineLogIndex}`),
+        ]);
+        const status = await sr.json();
+        const logData = await lr.json();
+
+        appendPipelineLogs(logData.logs);
+        _pipelineLogIndex = logData.total;
+
+        updatePipelineUI(status);
+
+        if (status.status === "running" || status.status === "stopping") {
+            schedulePipelinePoll();
+        } else {
+            clearPipelinePollTimer();
+            loadStats();
+        }
+    } catch { schedulePipelinePoll(); }
+}
+
+function schedulePipelinePoll() {
+    clearPipelinePollTimer();
+    _pipelinePollTimer = setTimeout(pollPipelineStatus, 2000);
+}
+
+function clearPipelinePollTimer() {
+    if (_pipelinePollTimer) { clearTimeout(_pipelinePollTimer); _pipelinePollTimer = null; }
+}
+
+function appendPipelineLogs(lines) {
+    if (!lines.length) return;
+    const box = document.getElementById("pipelineLog");
+    const placeholder = box.querySelector(".log-placeholder");
+    if (placeholder) placeholder.remove();
+
+    const atBottom = box.scrollHeight - box.scrollTop <= box.clientHeight + 40;
+    for (const entry of lines) {
+        const div = document.createElement("div");
+        div.className = "log-line log-" + entry.level.toLowerCase();
+        const ts = new Date(entry.ts).toLocaleTimeString("en-GB", { hour12: false });
+        div.textContent = `[${ts}] ${entry.msg}`;
+        box.appendChild(div);
+    }
+    if (atBottom) box.scrollTop = box.scrollHeight;
+}
+
+function clearPipelineLog() {
+    _pipelineLogIndex = 0;
+    document.getElementById("pipelineLog").innerHTML =
+        `<div class="log-placeholder">Log cleared.</div>`;
+}
+
+function updatePipelineUI(status) {
+    const badge = document.getElementById("pipelineStatusBadge");
+    const timing = document.getElementById("pipelineTiming");
+    const startBtn = document.getElementById("pipelineStartBtn");
+    const stopBtn = document.getElementById("pipelineStopBtn");
+
+    const s = status.status;
+    badge.textContent = s;
+    badge.className = `pipeline-badge badge-${s}`;
+
+    const running = s === "running" || s === "stopping";
+    startBtn.disabled = running;
+    stopBtn.disabled = !running || s === "stopping";
+
+    if (status.started_at) {
+        const start = new Date(status.started_at).toLocaleTimeString("en-GB", { hour12: false });
+        if (status.finished_at) {
+            const end = new Date(status.finished_at).toLocaleTimeString("en-GB", { hour12: false });
+            const secs = Math.round((new Date(status.finished_at) - new Date(status.started_at)) / 1000);
+            timing.textContent = `${start} → ${end} (${secs}s)`;
+        } else {
+            timing.textContent = `Started ${start}`;
+        }
+    } else {
+        timing.textContent = "";
+    }
+
+    if (status.error) {
+        const box = document.getElementById("pipelineLog");
+        const div = document.createElement("div");
+        div.className = "log-line log-error";
+        div.textContent = `[ERROR] ${status.error}`;
+        box.appendChild(div);
+        box.scrollTop = box.scrollHeight;
+    }
 }
 
 // ── Sources view ──────────────────────────────────────────────────────────

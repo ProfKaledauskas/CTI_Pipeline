@@ -57,6 +57,7 @@
   <nav class="tab-nav">
     <button class="tab-btn active" id="tab-feed" onclick="switchTab('feed')">Feed</button>
     <button class="tab-btn" id="tab-sources" onclick="switchTab('sources')">Sources</button>
+    <button class="tab-btn" id="tab-pipeline" onclick="switchTab('pipeline')">Pipeline</button>
   </nav>
 
   <!-- Feed view -->
@@ -105,6 +106,31 @@
           </svg>
           <p>Select an article to view details</p>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pipeline view -->
+  <div class="tab-view hidden" id="view-pipeline">
+    <div class="pipeline-panel">
+      <div class="pipeline-controls">
+        <div class="pipeline-status-row">
+          <span class="pipeline-status-label">Status:</span>
+          <span id="pipelineStatusBadge" class="pipeline-badge badge-idle">idle</span>
+          <span id="pipelineTiming" class="pipeline-timing"></span>
+        </div>
+        <div class="pipeline-btns">
+          <button class="btn" id="pipelineStartBtn" onclick="pipelineStart()">&#9654; Start Full Scrape</button>
+          <button class="btn btn-stop" id="pipelineStopBtn" onclick="pipelineStop()" disabled>&#9632; Stop</button>
+        </div>
+      </div>
+
+      <div class="pipeline-log-header">
+        <span class="pipeline-log-title">Live Log</span>
+        <button class="btn btn-ghost btn-xs" onclick="clearPipelineLog()">Clear</button>
+      </div>
+      <div class="pipeline-log" id="pipelineLog">
+        <div class="log-placeholder">Start the pipeline to see live output.</div>
       </div>
     </div>
   </div>

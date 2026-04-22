@@ -146,11 +146,14 @@ def register_sitemap_sources(conn) -> None:
     logger.info("Registered %s sitemap-only sources", count)
 
 
-def ingest_feeds(conn, http_client: HttpClient) -> None:
+def ingest_feeds(conn, http_client: HttpClient, stop_event=None) -> None:
     endpoints = list_endpoints_due(conn, "feed", FEED_FETCH_INTERVAL_SECONDS)
     logger.info("Due feed endpoints: %s", len(endpoints))
 
     for endpoint in endpoints:
+        if stop_event and stop_event.is_set():
+            logger.info("Stop requested — aborting feed ingestion")
+            return
         logger.info("Fetching feed: %s", endpoint["url"])
 
         try:
@@ -231,13 +234,16 @@ def ingest_feeds(conn, http_client: HttpClient) -> None:
             logger.exception("Feed failed: %s", endpoint["url"])
 
 
-def discover_sitemaps_for_sources(conn, http_client: HttpClient) -> None:
+def discover_sitemaps_for_sources(conn, http_client: HttpClient, stop_event=None) -> None:
     sources = list_sources_due_for_sitemap_discovery(
         conn, SITEMAP_DISCOVERY_INTERVAL_SECONDS,
     )
     logger.info("Sources due for sitemap discovery: %s", len(sources))
 
     for source in sources:
+        if stop_event and stop_event.is_set():
+            logger.info("Stop requested — aborting sitemap discovery")
+            return
         logger.info("Discovering sitemaps for source: %s", source["domain"])
 
         try:
@@ -267,11 +273,14 @@ def discover_sitemaps_for_sources(conn, http_client: HttpClient) -> None:
             logger.exception("Sitemap discovery failed for %s: %s", source["domain"], exc)
 
 
-def ingest_sitemaps(conn, http_client: HttpClient, robots: RobotsCache) -> None:
+def ingest_sitemaps(conn, http_client: HttpClient, robots: RobotsCache, stop_event=None) -> None:
     endpoints = list_endpoints_due(conn, "sitemap", SITEMAP_FETCH_INTERVAL_SECONDS)
     logger.info("Due sitemap endpoints: %s", len(endpoints))
 
     for endpoint in endpoints:
+        if stop_event and stop_event.is_set():
+            logger.info("Stop requested — aborting sitemap ingestion")
+            return
         logger.info("Fetching sitemap: %s", endpoint["url"])
 
         try:
@@ -356,13 +365,16 @@ def ingest_sitemaps(conn, http_client: HttpClient, robots: RobotsCache) -> None:
             logger.exception("Sitemap failed: %s", endpoint["url"])
 
 
-def enrich_pending_articles(conn, http_client: HttpClient, robots: RobotsCache) -> None:
+def enrich_pending_articles(conn, http_client: HttpClient, robots: RobotsCache, stop_event=None) -> None:
     pending_articles = get_pending_articles(conn, ENRICH_LIMIT_PER_RUN)
     logger.info("Pending articles for enrichment: %s", len(pending_articles))
 
     source_domain_cache: dict[int, str] = {}
 
     for article in pending_articles:
+        if stop_event and stop_event.is_set():
+            logger.info("Stop requested — aborting enrichment")
+            return
         source_domain = domain_from_url(article["url"])
 
         if article["source_id"] is not None:
@@ -448,7 +460,7 @@ def enrich_pending_articles(conn, http_client: HttpClient, robots: RobotsCache) 
             logger.exception("Enrichment failed: %s", article["url"])
 
 
-def run_pipeline() -> None:
+def run_pipeline(stop_event=None) -> None:
     conn = get_connection(DATABASE_DSN)
 
     try:
@@ -464,10 +476,18 @@ def run_pipeline() -> None:
 
         register_feed_endpoints(conn)
         register_sitemap_sources(conn)
-        ingest_feeds(conn, http_client)
-        discover_sitemaps_for_sources(conn, http_client)
-        ingest_sitemaps(conn, http_client, robots)
-        enrich_pending_articles(conn, http_client, robots)
+
+        if stop_event and stop_event.is_set(): return
+        ingest_feeds(conn, http_client, stop_event)
+
+        if stop_event and stop_event.is_set(): return
+        discover_sitemaps_for_sources(conn, http_client, stop_event)
+
+        if stop_event and stop_event.is_set(): return
+        ingest_sitemaps(conn, http_client, robots, stop_event)
+
+        if stop_event and stop_event.is_set(): return
+        enrich_pending_articles(conn, http_client, robots, stop_event)
 
         counts = get_counts(conn)
         logger.info("Run complete: %s", counts)
