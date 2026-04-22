@@ -274,7 +274,7 @@ function switchTab(tab) {
 // ── Sources view ──────────────────────────────────────────────────────────
 async function loadSourcesView() {
     const tbody = document.getElementById("sourcesBody");
-    tbody.innerHTML = `<tr><td colspan="11" class="empty-state"><span class="spinner"></span></td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="12" class="empty-state"><span class="spinner"></span></td></tr>`;
 
     try {
         const r = await fetch("/api/sources");
@@ -285,7 +285,7 @@ async function loadSourcesView() {
             `${sources.length} source${sources.length !== 1 ? "s" : ""}`;
 
         if (!sources.length) {
-            tbody.innerHTML = `<tr><td colspan="11" class="empty-state">No sources registered.</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="12" class="empty-state">No sources registered.</td></tr>`;
             return;
         }
 
@@ -297,6 +297,7 @@ async function loadSourcesView() {
             const discovered = (s.discovered_count || 0).toLocaleString();
             const errors = s.error_count || 0;
             const filtered = (s.filtered_count || 0).toLocaleString();
+            const outdated = (s.outdated_count || 0).toLocaleString();
             const endpoints = s.endpoint_count || 0;
             const endpointErrors = s.endpoint_error_count || 0;
 
@@ -331,6 +332,7 @@ async function loadSourcesView() {
                 <td class="num" style="color:var(--yellow)">${discovered}</td>
                 <td class="num">${errorCell}</td>
                 <td class="num" style="color:var(--muted)">${filtered}</td>
+                <td class="num" style="color:var(--orange)">${outdated}</td>
                 <td class="num">${endpointCell}</td>
                 <td class="date-cell">${latestArticle}</td>
                 <td class="date-cell">${lastSeen}</td>
@@ -339,7 +341,7 @@ async function loadSourcesView() {
             </tr>`;
         }).join("");
     } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="11" class="empty-state" style="color:var(--red)">Failed to load: ${err.message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="12" class="empty-state" style="color:var(--red)">Failed to load: ${err.message}</td></tr>`;
     }
 }
 
