@@ -575,6 +575,7 @@
         font-size: 0.76rem;
         line-height: 1.6;
         min-height: 0;
+        font-size: 1.2rem;
     }
 
     .log-placeholder {
@@ -845,4 +846,25 @@
 
     .btn-remove:hover {
         color: var(--red);
+    }
+
+    .btn-scrape {
+        background: var(--green, #22c55e);
+        color: #0a0a0a;
+        border: none;
+        font-size: 0.75rem;
+        font-weight: 600;
+        padding: 4px 10px;
+        border-radius: 4px;
+        cursor: pointer;
+        white-space: nowrap;
+    }
+
+    .btn-scrape:hover {
+        filter: brightness(1.15);
+    }
+
+    .btn-scrape:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
     }

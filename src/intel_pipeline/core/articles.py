@@ -34,14 +34,21 @@ def _parse_metadata_date(value: str | None) -> datetime | None:
 def extract_article(html: str, url: str) -> ArticleExtractionResult:
     metadata = trafilatura.extract_metadata(html, default_url=url)
 
-    text = trafilatura.extract(
-        html,
+    common_kwargs = dict(
         url=url,
         include_comments=False,
         include_images=False,
         include_links=False,
-        favor_precision=True,
     )
+    text = trafilatura.extract(html, favor_precision=True, **common_kwargs)
+    if not text or len(text.strip()) < 200:
+        fallback = trafilatura.extract(html, **common_kwargs)
+        if fallback and len(fallback.strip()) > len((text or "").strip()):
+            text = fallback
+    if not text or len(text.strip()) < 200:
+        fallback = trafilatura.extract(html, favor_recall=True, **common_kwargs)
+        if fallback and len(fallback.strip()) > len((text or "").strip()):
+            text = fallback
 
     title = getattr(metadata, "title", None) if metadata else None
     canonical_url = getattr(metadata, "url", None) if metadata else None

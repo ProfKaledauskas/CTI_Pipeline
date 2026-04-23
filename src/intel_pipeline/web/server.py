@@ -59,7 +59,7 @@ class PipelineManager:
         self._handler = _WebLogHandler(self._logs)
         self._handler.setFormatter(logging.Formatter("%(name)s — %(message)s"))
 
-    def _run(self, stop_event: threading.Event):
+    def _run(self, stop_event: threading.Event, source_id: int | None, force: bool):
         attached = []
         for name in ("intel_pipeline", "src.intel_pipeline"):
             lg = logging.getLogger(name)
@@ -68,7 +68,7 @@ class PipelineManager:
             attached.append(lg)
         try:
             from ..core.pipeline import run_pipeline
-            run_pipeline(stop_event=stop_event)
+            run_pipeline(stop_event=stop_event, source_id=source_id, force=force)
             with self._lock:
                 self._status = "idle" if stop_event.is_set() else "done"
         except Exception as exc:
@@ -82,7 +82,7 @@ class PipelineManager:
             with self._lock:
                 self._finished_at = datetime.now(timezone.utc).isoformat()
 
-    def start(self) -> str:
+    def start(self, source_id: int | None = None, force: bool = False) -> str:
         with self._lock:
             if self._thread and self._thread.is_alive():
                 return "already_running"
@@ -93,7 +93,7 @@ class PipelineManager:
             self._started_at = datetime.now(timezone.utc).isoformat()
             self._finished_at = None
             self._thread = threading.Thread(
-                target=self._run, args=(self._stop_event,), daemon=True, name="pipeline"
+                target=self._run, args=(self._stop_event, source_id, force), daemon=True, name="pipeline"
             )
             self._thread.start()
         return "started"
@@ -148,11 +148,29 @@ def index():
 # ── Pipeline control ────────────────────────────────────────────────────────
 
 @app.post("/api/pipeline/start")
-def pipeline_start():
-    result = _pipeline.start()
+def pipeline_start(
+    source_id: Optional[int] = Query(None, description="Restrict run to a single source"),
+    force: bool = Query(False, description="Bypass interval gates (single-source only)"),
+):
+    if source_id is not None:
+        try:
+            with _get_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT id FROM sources WHERE id = %s", (source_id,))
+                    if cur.fetchone() is None:
+                        raise HTTPException(status_code=404, detail="Source not found")
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.error("DB error validating source_id %s: %s", source_id, exc)
+            raise HTTPException(status_code=500, detail="Database error")
+    elif force:
+        raise HTTPException(status_code=400, detail="force requires source_id")
+
+    result = _pipeline.start(source_id=source_id, force=force)
     if result == "already_running":
         raise HTTPException(status_code=409, detail="Pipeline is already running")
-    return {"result": result}
+    return {"result": result, "source_id": source_id, "force": force}
 
 
 @app.post("/api/pipeline/stop")

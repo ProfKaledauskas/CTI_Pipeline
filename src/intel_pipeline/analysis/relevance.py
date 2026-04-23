@@ -153,8 +153,44 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/analysis/",
         ),
     ),
+    # Securelist — block account/navigation pages and yearly index hubs
+    "securelist.com": SourceRule(
+        blocked_article_path_prefixes=(
+            "/map",
+            "/subscribe",
+            "/subscription",
+            "/unsubscribe",
+            "/preferences",
+            "/thank-you",
+            "/authors",
+            "/categories",
+            "/threat-categories",
+            "/user-profile",
+            "/all",
+        ),
+    ),
+        # Schneier on Security — block archives older than 2021
+    "schneier.com": SourceRule(
+        blocked_article_path_prefixes=(
+            "/blog/archives/2005/",
+            "/blog/archives/2006/",
+            "/blog/archives/2007/",
+            "/blog/archives/2008/",
+            "/blog/archives/2009/",
+            "/blog/archives/2010/",
+            "/blog/archives/2011/",
+            "/blog/archives/2012/",
+            "/blog/archives/2013/",
+            "/blog/archives/2014/",
+            "/blog/archives/2015/",
+            "/blog/archives/2016/",
+            "/blog/archives/2017/",
+            "/blog/archives/2018/",
+            "/blog/archives/2019/",
+            "/blog/archives/2020/",
+        ),
+    ),
 }
-
 
 def _normalize_domain(domain: str | None) -> str:
     if not domain:

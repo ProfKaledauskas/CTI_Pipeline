@@ -141,24 +141,23 @@ def list_sources(conn: psycopg.Connection) -> list[dict]:
 def list_sources_due_for_sitemap_discovery(
     conn: psycopg.Connection,
     interval_seconds: int,
+    source_id: int | None = None,
 ) -> list[dict]:
-    if interval_seconds <= 0:
-        query = """
-        SELECT *
-        FROM sources
-        ORDER BY domain
-        """
-        params = ()
-    else:
+    conditions: list[str] = []
+    params: list = []
+
+    if interval_seconds > 0:
         cutoff = datetime.now(timezone.utc) - timedelta(seconds=interval_seconds)
-        query = """
-        SELECT *
-        FROM sources
-        WHERE last_sitemap_discovery_at IS NULL
-           OR last_sitemap_discovery_at <= %s
-        ORDER BY last_sitemap_discovery_at NULLS FIRST, domain
-        """
-        params = (cutoff,)
+        conditions.append("(last_sitemap_discovery_at IS NULL OR last_sitemap_discovery_at <= %s)")
+        params.append(cutoff)
+
+    if source_id is not None:
+        conditions.append("id = %s")
+        params.append(source_id)
+
+    where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
+    order = "ORDER BY last_sitemap_discovery_at NULLS FIRST, domain" if interval_seconds > 0 else "ORDER BY domain"
+    query = f"SELECT * FROM sources {where} {order}"
 
     with conn.cursor() as cur:
         cur.execute(query, params)
@@ -206,28 +205,23 @@ def list_endpoints_due(
     conn: psycopg.Connection,
     endpoint_type: str,
     interval_seconds: int,
+    source_id: int | None = None,
 ) -> list[dict]:
-    if interval_seconds <= 0:
-        query = """
-        SELECT *
-        FROM discovery_endpoints
-        WHERE endpoint_type = %s
-        ORDER BY id
-        """
-        params = (endpoint_type,)
-    else:
+    conditions = ["endpoint_type = %s"]
+    params: list = [endpoint_type]
+
+    if interval_seconds > 0:
         cutoff = datetime.now(timezone.utc) - timedelta(seconds=interval_seconds)
-        query = """
-        SELECT *
-        FROM discovery_endpoints
-        WHERE endpoint_type = %s
-          AND (
-              last_checked_at IS NULL
-              OR last_checked_at <= %s
-          )
-        ORDER BY last_checked_at NULLS FIRST, id
-        """
-        params = (endpoint_type, cutoff)
+        conditions.append("(last_checked_at IS NULL OR last_checked_at <= %s)")
+        params.append(cutoff)
+
+    if source_id is not None:
+        conditions.append("source_id = %s")
+        params.append(source_id)
+
+    where = "WHERE " + " AND ".join(conditions)
+    order = "ORDER BY last_checked_at NULLS FIRST, id" if interval_seconds > 0 else "ORDER BY id"
+    query = f"SELECT * FROM discovery_endpoints {where} {order}"
 
     with conn.cursor() as cur:
         cur.execute(query, params)
@@ -431,8 +425,13 @@ def get_article_by_url(conn: psycopg.Connection, url: str) -> dict | None:
     return row
 
 
-def get_pending_articles(conn: psycopg.Connection, limit: int) -> list[dict]:
-    query = """
+def get_pending_articles(
+    conn: psycopg.Connection,
+    limit: int,
+    source_id: int | None = None,
+) -> list[dict]:
+    source_clause = "AND source_id = %s" if source_id is not None else ""
+    query = f"""
     SELECT *
     FROM articles
     WHERE article_text IS NULL
@@ -444,19 +443,18 @@ def get_pending_articles(conn: psycopg.Connection, limit: int) -> list[dict]:
               AND COALESCE(error, '') NOT LIKE %s
             )
         )
+      {source_clause}
     ORDER BY COALESCE(published_at, first_seen_at) DESC NULLS LAST, id DESC
     LIMIT %s
     """
 
+    params: list = ["HTTP 404%", "HTTP 410%"]
+    if source_id is not None:
+        params.append(source_id)
+    params.append(limit)
+
     with conn.cursor() as cur:
-        cur.execute(
-            query,
-            (
-                "HTTP 404%",
-                "HTTP 410%",
-                limit,
-            ),
-        )
+        cur.execute(query, params)
         rows = cur.fetchall()
 
     return rows

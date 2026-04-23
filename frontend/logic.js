@@ -396,7 +396,7 @@ function updatePipelineUI(status) {
 // ── Sources view ──────────────────────────────────────────────────────────
 async function loadSourcesView() {
     const tbody = document.getElementById("sourcesBody");
-    tbody.innerHTML = `<tr><td colspan="12" class="empty-state"><span class="spinner"></span></td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="13" class="empty-state"><span class="spinner"></span></td></tr>`;
 
     try {
         const r = await fetch("/api/sources");
@@ -407,7 +407,7 @@ async function loadSourcesView() {
             `${sources.length} source${sources.length !== 1 ? "s" : ""}`;
 
         if (!sources.length) {
-            tbody.innerHTML = `<tr><td colspan="12" class="empty-state">No sources registered.</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="13" class="empty-state">No sources registered.</td></tr>`;
             return;
         }
 
@@ -459,11 +459,24 @@ async function loadSourcesView() {
                 <td class="date-cell">${latestArticle}</td>
                 <td class="date-cell">${lastSeen}</td>
                 <td>${sitemapHealth}</td>
-                <td><button class="btn-remove" onclick="deleteSource(${s.id}, ${JSON.stringify(s.name || s.domain)})" title="Remove source">&times;</button></td>
+                <td><button class="btn-scrape" onclick="scrapeSource(${s.id}, &quot;${escHtml(s.name || s.domain)}&quot;)" title="Scrape this source only">&#9654; Scrape</button></td>
+                <td><button class="btn-remove" onclick="deleteSource(${s.id}, &quot;${escHtml(s.name || s.domain)}&quot;)" title="Remove source">&times;</button></td>
             </tr>`;
         }).join("");
     } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="12" class="empty-state" style="color:var(--red)">Failed to load: ${err.message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="13" class="empty-state" style="color:var(--red)">Failed to load: ${err.message}</td></tr>`;
+    }
+}
+
+async function scrapeSource(id, name) {
+    if (!confirm(`Scrape only "${name}"?\n\nRuns the full pipeline restricted to this source. Interval gates bypassed (force).`)) return;
+    try {
+        const r = await fetch(`/api/pipeline/start?source_id=${id}&force=true`, { method: "POST" });
+        const d = await r.json();
+        if (!r.ok) { alert(d.detail || "Cannot start scrape."); return; }
+        switchTab("pipeline");
+    } catch (err) {
+        alert("Network error: " + err.message);
     }
 }
 
