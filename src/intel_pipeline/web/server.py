@@ -21,6 +21,7 @@ from pydantic import BaseModel
 
 from .. import config
 from ..db import get_connection
+from ..db.queries import purge_discards
 from ..utils import domain_from_url, base_url_from_url, normalize_url
 
 logger = logging.getLogger(__name__)
@@ -499,6 +500,18 @@ def remove_source(source_id: int):
         raise HTTPException(status_code=500, detail="Database error")
 
     return {"deleted": source_id}
+
+
+@app.post("/api/articles/purge-discards")
+def purge_discards_endpoint():
+    """Delete all articles with status filtered, error, or outdated."""
+    try:
+        with _get_conn() as conn:
+            result = purge_discards(conn)
+    except Exception as exc:
+        logger.error("DB error purging discards: %s", exc)
+        raise HTTPException(status_code=500, detail="Database error")
+    return result
 
 
 @app.get("/api/stats")

@@ -475,7 +475,7 @@ async function scrapeSource(id, name) {
         const r = await fetch(`/api/pipeline/start?source_id=${id}&force=true`, { method: "POST" });
         const d = await r.json();
         if (!r.ok) { alert(d.detail || "Cannot start scrape."); return; }
-        switchTab("pipeline");
+        switchTab("ops");
     } catch (err) {
         alert("Network error: " + err.message);
     }
@@ -661,12 +661,31 @@ function clearOpsLog() {
         `<div class="log-placeholder">Log cleared.</div>`;
 }
 
+async function purgeDiscards() {
+    if (!confirm("Permanently delete ALL filtered, error, and outdated articles?\n\nThis cannot be undone.")) return;
+    const btn = document.getElementById("purgeDiscardsBtn");
+    btn.disabled = true;
+    btn.textContent = "Purging…";
+    try {
+        const r = await fetch("/api/articles/purge-discards", { method: "POST" });
+        const d = await r.json();
+        if (!r.ok) { alert(d.detail || "Purge failed."); return; }
+        alert(`Purged ${d.deleted.toLocaleString()} article${d.deleted !== 1 ? "s" : ""}.`);
+        loadStats();
+    } catch (err) {
+        alert("Network error: " + err.message);
+    } finally {
+        btn.disabled = false;
+        btn.textContent = "🗑 Purge Discards";
+    }
+}
+
 function updateOpsUI(status) {
     const badge = document.getElementById("opsStatusBadge");
     const timing = document.getElementById("opsTiming");
     const stopBtn = document.getElementById("opsStopBtn");
-    const stageBtns = ["ingest", "enrich", "all"].map(s => document.getElementById(`opsBtn-${s}`));
-    const stageCards = ["ingest", "enrich", "all"].map(s => document.getElementById(`opsCard-${s}`));
+    const stageBtns = ["ingest", "enrich"].map(s => document.getElementById(`opsBtn-${s}`));
+    const stageCards = ["ingest", "enrich"].map(s => document.getElementById(`opsCard-${s}`));
 
     const s = status.status;
     badge.textContent = s;

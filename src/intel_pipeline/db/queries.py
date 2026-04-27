@@ -596,5 +596,19 @@ def get_counts(conn: psycopg.Connection) -> dict:
     with conn.cursor() as cur:
         cur.execute(query)
         row = cur.fetchone()
+    return dict(row) if row else {}
+
+
+def purge_discards(
+    conn: psycopg.Connection,
+    statuses: tuple[str, ...] = ("filtered", "error", "outdated"),
+) -> dict[str, int]:
+    placeholders = ", ".join(["%s"] * len(statuses))
+    query = f"DELETE FROM articles WHERE status IN ({placeholders})"
+    with conn.cursor() as cur:
+        cur.execute(query, statuses)
+        deleted = cur.rowcount
+    conn.commit()
+    return {"deleted": deleted}
 
     return row

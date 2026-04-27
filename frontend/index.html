@@ -136,12 +136,12 @@
         </div>
 
         <div class="ops-stage-card" id="opsCard-all">
-          <div class="ops-stage-title">Full Pipeline</div>
-          <div class="ops-stage-desc">Run all stages in sequence: ingest sources, then enrich all pending articles. Equivalent to the Pipeline tab start.</div>
-          <button class="btn ops-stage-btn" id="opsBtn-all" onclick="opsStart(null)">&#9654; Run All</button>
+          <div class="ops-stage-title">Maintenance</div>
+          <div class="ops-stage-desc ops-maintenance-hint">Permanently deletes all <span class="badge badge-filtered">filtered</span>, <span class="badge badge-error">error</span>, and <span class="badge badge-outdated">outdated</span> articles from the database.</div>
+          <button class="btn btn-purge ops-stage-btn" id="purgeDiscardsBtn" onclick="purgeDiscards()">&#128465; Remove Junk</button>
         </div>
 
-      </div>
+      </div><!-- /.ops-stages -->
 
       <div class="pipeline-log-header">
         <span class="pipeline-log-title">Live Log</span>

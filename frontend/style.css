@@ -937,3 +937,41 @@
         align-self: flex-start;
         margin-top: 4px;
     }
+
+    .ops-maintenance {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 10px 16px;
+    }
+
+    .ops-maintenance-label {
+        font-family: 'Nimbus Mono PS', 'Courier New', monospace;
+        font-size: 0.72rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.07em;
+        color: var(--muted);
+        white-space: nowrap;
+    }
+
+    .ops-maintenance-hint {
+        font-size: 0.78rem;
+        color: var(--muted);
+    }
+
+    .btn-purge {
+        background: transparent;
+        border: 1px solid var(--red);
+        color: var(--red);
+        font-family: 'Nimbus Mono PS', 'Courier New', monospace;
+        white-space: nowrap;
+    }
+
+    .btn-purge:hover:not(:disabled) {
+        background: var(--red);
+        color: #fff;
+    }
