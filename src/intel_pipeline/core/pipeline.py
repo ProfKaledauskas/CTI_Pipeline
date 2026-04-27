@@ -8,6 +8,7 @@ from .articles import extract_article
 from .feeds import parse_feed
 from .sitemaps import discover_sitemap_endpoints, iter_sitemap_urls
 from ..analysis import article_filter_reason, sitemap_filter_reason, extract_indicators
+from ..analysis.categories import extract_categories
 from ..config import (
     DATABASE_DSN,
     ENRICH_LIMIT_PER_RUN,
@@ -33,11 +34,13 @@ from ..db import (
     init_db,
     list_endpoints_due,
     list_sources_due_for_sitemap_discovery,
+    mark_article_categorized,
     mark_article_duplicate,
     mark_article_enriched,
     mark_article_error,
     mark_article_outdated,
     mark_article_filtered,
+    get_uncategorized_articles,
     mark_endpoint_error,
     mark_endpoint_success,
     mark_source_sitemap_discovery_error,
@@ -466,6 +469,45 @@ def enrich_pending_articles(conn, http_client: HttpClient, robots: RobotsCache, 
             logger.exception("Enrichment failed: %s", article["url"])
 
 
+CATEGORIZE_LIMIT_PER_RUN = 2000
+
+
+def categorize_articles(
+    conn,
+    stop_event=None,
+    source_id: int | None = None,
+) -> None:
+    articles = get_uncategorized_articles(conn, CATEGORIZE_LIMIT_PER_RUN, source_id=source_id)
+    logger.info("Categorizing %d articles", len(articles))
+
+    for article in articles:
+        if stop_event and stop_event.is_set():
+            logger.info("Categorize stage stopped early")
+            return
+
+        try:
+            # For duplicate articles, fetch text from canonical
+            text = article.get("article_text")
+            if text is None and article.get("canonical_id"):
+                from ..db import get_article_by_url as _unused  # noqa: avoid circular; use direct query
+                with conn.cursor() as cur:
+                    cur.execute("SELECT article_text FROM articles WHERE id = %s", (article["canonical_id"],))
+                    row = cur.fetchone()
+                    if row:
+                        text = row["article_text"]
+
+            cats = extract_categories(
+                title=article.get("title"),
+                summary=article.get("summary"),
+                text=text,
+            )
+            mark_article_categorized(conn, article_id=article["id"], categories_json=json_dump(cats))
+            logger.debug("Categorized article id=%s: %s", article["id"], cats)
+
+        except Exception as exc:
+            logger.exception("Categorization failed for article id=%s: %s", article["id"], exc)
+
+
 def run_pipeline(
     stop_event=None,
     source_id: int | None = None,
@@ -475,7 +517,7 @@ def run_pipeline(
     """Run the pipeline.
 
     stage: None = all stages, "ingest" = discovery/feed/sitemap only,
-           "enrich" = enrichment only.
+           "enrich" = enrichment only, "categorize" = categorize enriched articles only.
     """
     conn = get_connection(DATABASE_DSN)
 
@@ -492,6 +534,7 @@ def run_pipeline(
 
         run_ingest = stage in (None, "ingest")
         run_enrich = stage in (None, "enrich")
+        run_categorize = stage in (None, "categorize")
 
         if run_ingest:
             if source_id is None:
@@ -516,6 +559,12 @@ def run_pipeline(
             enrich_pending_articles(conn, http_client, robots, stop_event, source_id=source_id)
         else:
             logger.info("Skipping enrich stage (stage=%s)", stage)
+
+        if run_categorize:
+            if stop_event and stop_event.is_set(): return
+            categorize_articles(conn, stop_event, source_id=source_id)
+        else:
+            logger.info("Skipping categorize stage (stage=%s)", stage)
 
         counts = get_counts(conn)
         logger.info("Run complete: %s", counts)

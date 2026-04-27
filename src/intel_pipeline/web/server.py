@@ -154,8 +154,8 @@ def pipeline_start(
     force: bool = Query(False, description="Bypass interval gates (single-source only)"),
     stage: Optional[str] = Query(None, description="Pipeline stage: 'ingest', 'enrich', or omit for all"),
 ):
-    if stage is not None and stage not in ("ingest", "enrich"):
-        raise HTTPException(status_code=400, detail="stage must be 'ingest', 'enrich', or omitted")
+    if stage is not None and stage not in ("ingest", "enrich", "categorize"):
+        raise HTTPException(status_code=400, detail="stage must be 'ingest', 'enrich', 'categorize', or omitted")
     if source_id is not None:
         try:
             with _get_conn() as conn:
@@ -300,6 +300,8 @@ def list_articles(
             a.published_at,
             a.status,
             a.indicators_json,
+            a.categories_json,
+            a.categories_reviewed,
             a.first_seen_at,
             a.fetched_at,
             s.name  AS source_name,
@@ -326,14 +328,15 @@ def list_articles(
     articles = []
     for row in rows:
         item = dict(row)
-        if item.get("indicators_json"):
-            try:
-                item["indicators"] = json.loads(item["indicators_json"])
-            except (json.JSONDecodeError, TypeError):
-                item["indicators"] = {}
-        else:
-            item["indicators"] = {}
-        del item["indicators_json"]
+        for json_field, default in (("indicators_json", {}), ("categories_json", {"countries": [], "sectors": [], "groups": []})):
+            if item.get(json_field):
+                try:
+                    item[json_field.replace("_json", "")] = json.loads(item[json_field])
+                except (json.JSONDecodeError, TypeError):
+                    item[json_field.replace("_json", "")] = default
+            else:
+                item[json_field.replace("_json", "")] = default
+            del item[json_field]
 
         for dt_field in ("published_at", "first_seen_at", "fetched_at"):
             if item.get(dt_field):
@@ -391,7 +394,7 @@ def get_article(article_id: int):
         except Exception:
             pass
 
-    for json_field in ("indicators_json", "discovered_via_json", "discovery_sources_json"):
+    for json_field in ("indicators_json", "discovered_via_json", "discovery_sources_json", "categories_json"):
         if article.get(json_field):
             try:
                 article[json_field.replace("_json", "")] = json.loads(article[json_field])
@@ -524,7 +527,8 @@ def get_stats():
             COUNT(*) FILTER (WHERE status = 'discovered') AS discovered,
             COUNT(*) FILTER (WHERE status = 'error')      AS error,
             COUNT(*) FILTER (WHERE status = 'filtered')   AS filtered,
-            COUNT(*) FILTER (WHERE status = 'outdated')   AS outdated
+            COUNT(*) FILTER (WHERE status = 'outdated')   AS outdated,
+            COUNT(*) FILTER (WHERE categories_json iS NOT NULL) AS labeled
         FROM articles
     """
     try:

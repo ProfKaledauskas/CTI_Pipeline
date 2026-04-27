@@ -46,7 +46,8 @@ async function loadStats() {
             `Discovered: <b style="color:var(--yellow)">${d.discovered.toLocaleString()}</b> &nbsp;|&nbsp; ` +
             `Errors: <b style="color:var(--red)">${d.error.toLocaleString()}</b> &nbsp;|&nbsp; ` +
             `Filtered: <b style="color:var(--muted)">${d.filtered.toLocaleString()}</b> &nbsp;|&nbsp; ` +
-            `Outdated: <b style="color:var(--orange)">${(d.outdated ?? 0).toLocaleString()}</b>`;
+            `Outdated: <b style="color:var(--orange)">${(d.outdated ?? 0).toLocaleString()}</b> &nbsp;|&nbsp; ` +
+            `Labeled: <b style="color:#c084fc">${(d.labeled ?? 0).toLocaleString()}</b>`;
     } catch { }
 }
 
@@ -104,11 +105,15 @@ function renderCard(a) {
         : "—";
 
     const ind = a.indicators || {};
+    const cat = a.categories || {};
     const chips = [
         ...(ind.cves || []).slice(0, 3).map(v => `<span class="chip chip-cve">${v}</span>`),
         ...(ind.ips || []).slice(0, 2).map(v => `<span class="chip chip-ip">${v}</span>`),
         ...(ind.hashes || []).slice(0, 1).map(v => `<span class="chip chip-hash">${v.slice(0, 12)}…</span>`),
         ...(ind.emails || []).slice(0, 1).map(v => `<span class="chip chip-email">${v}</span>`),
+        ...(cat.countries || []).slice(0, 2).map(v => `<span class="chip chip-country">${escHtml(v)}</span>`),
+        ...(cat.sectors || []).slice(0, 2).map(v => `<span class="chip chip-sector">${escHtml(v)}</span>`),
+        ...(cat.groups || []).slice(0, 2).map(v => `<span class="chip chip-group">${escHtml(v)}</span>`),
     ];
 
     return `
@@ -222,6 +227,16 @@ function renderDetail(a) {
         ? `<div class="article-body">${escHtml(a.article_text)}</div>`
         : `<p style="color:var(--muted);font-size:0.82rem">Full text not yet extracted.</p>`;
 
+    const cat = a.categories || {};
+    const catChips = [
+        ...(cat.countries || []).map(v => `<span class="chip chip-country">${escHtml(v)}</span>`),
+        ...(cat.sectors || []).map(v => `<span class="chip chip-sector">${escHtml(v)}</span>`),
+        ...(cat.groups || []).map(v => `<span class="chip chip-group">${escHtml(v)}</span>`),
+    ];
+    const catHtml = catChips.length
+        ? `<div class="indicator-chips">${catChips.join("")}</div>${a.categories_reviewed ? `<p style="font-size:0.72rem;color:var(--muted);margin-top:6px">Manually reviewed</p>` : ""}`
+        : `<p style="color:var(--muted);font-size:0.82rem">Not yet categorized.</p>`;
+
     const canonicalNote = a._text_from_canonical
         ? `<p style="font-size:0.74rem;color:var(--muted);margin-top:4px">Text sourced from canonical article #${a.canonical_id}</p>`
         : "";
@@ -248,6 +263,11 @@ function renderDetail(a) {
         <h3>Summary</h3>
         <p>${escHtml(stripHtml(a.summary))}</p>
       </div>` : ""}
+
+      <div class="detail-section">
+        <h3>Categories</h3>
+        ${catHtml}
+      </div>
 
       <div class="detail-section">
         <h3>Threat Indicators</h3>
@@ -684,8 +704,8 @@ function updateOpsUI(status) {
     const badge = document.getElementById("opsStatusBadge");
     const timing = document.getElementById("opsTiming");
     const stopBtn = document.getElementById("opsStopBtn");
-    const stageBtns = ["ingest", "enrich"].map(s => document.getElementById(`opsBtn-${s}`));
-    const stageCards = ["ingest", "enrich"].map(s => document.getElementById(`opsCard-${s}`));
+    const stageBtns = ["ingest", "enrich", "categorize"].map(s => document.getElementById(`opsBtn-${s}`));
+    const stageCards = ["ingest", "enrich", "categorize"].map(s => document.getElementById(`opsCard-${s}`));
 
     const s = status.status;
     badge.textContent = s;

@@ -94,6 +94,12 @@ def init_db(conn: psycopg.Connection) -> None:
         ALTER TABLE articles ADD CONSTRAINT articles_status_check
             CHECK (status IN ('discovered', 'enriched', 'error', 'filtered', 'outdated'));
     END$$;
+
+    ALTER TABLE articles
+    ADD COLUMN IF NOT EXISTS categories_json TEXT;
+
+    ALTER TABLE articles
+    ADD COLUMN IF NOT EXISTS categories_reviewed BOOLEAN NOT NULL DEFAULT FALSE;
     """
 
     with conn.cursor() as cur:
@@ -611,4 +617,47 @@ def purge_discards(
     conn.commit()
     return {"deleted": deleted}
 
-    return row
+
+def get_uncategorized_articles(
+    conn: psycopg.Connection,
+    limit: int,
+    source_id: int | None = None,
+) -> list[dict]:
+    source_clause = "AND source_id = %s" if source_id is not None else ""
+    query = f"""
+    SELECT id, title, summary, article_text, canonical_id
+    FROM articles
+    WHERE status = 'enriched'
+      AND categories_reviewed = FALSE
+      AND (categories_json IS NULL OR categories_json = 'null')
+      {source_clause}
+    ORDER BY COALESCE(published_at, first_seen_at) DESC NULLS LAST
+    LIMIT %s
+    """
+    params: list = []
+    if source_id is not None:
+        params.append(source_id)
+    params.append(limit)
+
+    with conn.cursor() as cur:
+        cur.execute(query, params)
+        rows = cur.fetchall()
+    return rows
+
+
+def mark_article_categorized(
+    conn: psycopg.Connection,
+    *,
+    article_id: int,
+    categories_json: str,
+    reviewed: bool = False,
+) -> None:
+    query = """
+    UPDATE articles
+    SET categories_json = %s,
+        categories_reviewed = %s
+    WHERE id = %s
+    """
+    with conn.cursor() as cur:
+        cur.execute(query, (categories_json, reviewed, article_id))
+    conn.commit()

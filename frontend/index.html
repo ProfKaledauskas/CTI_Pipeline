@@ -135,9 +135,15 @@
           <button class="btn ops-stage-btn" id="opsBtn-enrich" onclick="opsStart('enrich')">&#9654; Run Enrich</button>
         </div>
 
+        <div class="ops-stage-card" id="opsCard-categorize">
+          <div class="ops-stage-title">Categorize</div>
+          <div class="ops-stage-desc">Keyword-match enriched articles to extract countries, sectors, and APT/hacktivist groups. Skips articles already manually reviewed.</div>
+          <button class="btn ops-stage-btn" id="opsBtn-categorize" onclick="opsStart('categorize')">&#9654; Run Categorize</button>
+        </div>
+
         <div class="ops-stage-card" id="opsCard-all">
           <div class="ops-stage-title">Maintenance</div>
-          <div class="ops-stage-desc ops-maintenance-hint">Permanently deletes all <span class="badge badge-filtered">filtered</span>, <span class="badge badge-error">error</span>, and <span class="badge badge-outdated">outdated</span> articles from the database.</div>
+          <div class="ops-stage-desc">Permanently deletes all <span class="badge badge-filtered">filtered</span>, <span class="badge badge-error">error</span>, and <span class="badge badge-outdated">outdated</span> articles from the database.</div>
           <button class="btn btn-purge ops-stage-btn" id="purgeDiscardsBtn" onclick="purgeDiscards()">&#128465; Remove Junk</button>
         </div>
 
