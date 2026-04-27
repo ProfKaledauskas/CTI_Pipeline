@@ -233,9 +233,20 @@ function renderDetail(a) {
         ...(cat.sectors || []).map(v => `<span class="chip chip-sector">${escHtml(v)}</span>`),
         ...(cat.groups || []).map(v => `<span class="chip chip-group">${escHtml(v)}</span>`),
     ];
-    const catHtml = catChips.length
-        ? `<div class="indicator-chips">${catChips.join("")}</div>${a.categories_reviewed ? `<p style="font-size:0.72rem;color:var(--muted);margin-top:6px">Manually reviewed</p>` : ""}`
-        : `<p style="color:var(--muted);font-size:0.82rem">Not yet categorized.</p>`;
+    const reviewedNote = a.categories_reviewed
+        ? `<span class="cat-reviewed-badge">&#10003; Reviewed</span>`
+        : "";
+    const catHtml = `
+        <div class="cat-header">
+            <div class="indicator-chips" id="catChipsDisplay">
+                ${catChips.length ? catChips.join("") : `<span style="color:var(--muted);font-size:0.82rem">Not yet categorized.</span>`}
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;margin-top:6px">
+                ${reviewedNote}
+                <button class="btn btn-ghost btn-xs" onclick="openCatEditor(${a.id})">&#9998; Edit</button>
+            </div>
+        </div>
+        <div id="catEditor" style="display:none"></div>`;
 
     const canonicalNote = a._text_from_canonical
         ? `<p style="font-size:0.74rem;color:var(--muted);margin-top:4px">Text sourced from canonical article #${a.canonical_id}</p>`
@@ -280,6 +291,99 @@ function renderDetail(a) {
         ${canonicalNote}
       </div>
     `;
+}
+
+// ── Category editor ───────────────────────────────────────────────────────
+
+const CAT_TAXONOMY = {
+    countries: ["Afghanistan","Argentina","Australia","Austria","Azerbaijan","Bangladesh","Belarus","Belgium","Brazil","Bulgaria","Canada","China","Colombia","Czech Republic","Denmark","Egypt","Ethiopia","Finland","France","Georgia","Germany","Greece","Hungary","India","Indonesia","Iran","Iraq","Israel","Italy","Japan","Kazakhstan","Kenya","Lebanon","Malaysia","Mexico","Morocco","Netherlands","New Zealand","Nigeria","North Korea","Norway","Pakistan","Philippines","Poland","Portugal","Romania","Russia","Saudi Arabia","Serbia","Singapore","South Africa","South Korea","Spain","Sweden","Switzerland","Syria","Taiwan","Thailand","Turkey","Ukraine","United Arab Emirates","United Kingdom","United States","Vietnam"],
+    sectors: ["Critical Infrastructure","Defense","Education","Energy","Financial","Government","Healthcare","Logistics","Technology","Telecommunications"],
+    groups: ["8Base","APT1","APT10","APT15","APT28","APT29","APT3","APT31","APT32","APT33","APT34","APT35","APT36","APT37","APT38","APT39","APT40","APT41","Agrius","Akira","Andariel","Anonymous","BianLian","BlackCat","BlackMatter","Bluenoroff","CARBON SPIDER","Callisto","Cl0p","Conti","Cyber Av3ngers","FIN7","FIN8","Gamaredon","GhostSec","Hafnium","Hive","INDRIK SPIDER","IT Army of Ukraine","KillNet","Kimsuky","Lapsus$","Lazarus Group","LockBit","Medusa","Mustang Panda","MuddyWater","NoName057(16)","Play","Predatory Sparrow","REvil","Rhysida","Royal","Salt Typhoon","Sandworm","Scattered Spider","SideWinder","SiegedSec","Turla","Vice Society","Volt Typhoon","Qilin"],
+};
+
+let _catEditorState = { id: null, countries: new Set(), sectors: new Set(), groups: new Set() };
+
+function openCatEditor(articleId) {
+    const editor = document.getElementById("catEditor");
+    if (!editor) return;
+
+    // Read current selections from displayed chips
+    const display = document.getElementById("catChipsDisplay");
+    const currentCountries = new Set([...display.querySelectorAll(".chip-country")].map(el => el.textContent));
+    const currentSectors   = new Set([...display.querySelectorAll(".chip-sector")].map(el => el.textContent));
+    const currentGroups    = new Set([...display.querySelectorAll(".chip-group")].map(el => el.textContent));
+
+    _catEditorState = { id: articleId, countries: currentCountries, sectors: currentSectors, groups: currentGroups };
+
+    editor.innerHTML = renderCatEditor();
+    editor.style.display = "block";
+}
+
+function renderCatEditor() {
+    const s = _catEditorState;
+    function section(label, dim, chipClass) {
+        return `<div class="cat-editor-section">
+            <div class="cat-editor-label">${label}</div>
+            <div class="cat-editor-chips">
+                ${CAT_TAXONOMY[dim].map(v => {
+                    const sel = s[dim].has(v) ? " cat-chip-selected" : "";
+                    return `<span class="cat-chip cat-chip-${dim}${sel}" onclick="toggleCatChip('${dim}','${escHtml(v)}')">${escHtml(v)}</span>`;
+                }).join("")}
+            </div>
+        </div>`;
+    }
+    return `
+        <div class="cat-editor">
+            ${section("Countries", "countries", "cat-chip-countries")}
+            ${section("Sectors", "sectors", "cat-chip-sectors")}
+            ${section("APT / Groups", "groups", "cat-chip-groups")}
+            <div class="cat-editor-actions">
+                <button class="btn btn-ghost btn-xs" onclick="closeCatEditor()">Cancel</button>
+                <button class="btn btn-ghost btn-xs" style="color:var(--red)" onclick="clearCatEditor()">Clear all</button>
+                <button class="btn btn-xs" onclick="saveCatEditor()">Save &amp; mark reviewed</button>
+            </div>
+        </div>`;
+}
+
+function toggleCatChip(dim, value) {
+    const s = _catEditorState;
+    if (s[dim].has(value)) s[dim].delete(value); else s[dim].add(value);
+    // re-render just the editor
+    document.getElementById("catEditor").innerHTML = renderCatEditor();
+}
+
+function clearCatEditor() {
+    _catEditorState.countries.clear();
+    _catEditorState.sectors.clear();
+    _catEditorState.groups.clear();
+    document.getElementById("catEditor").innerHTML = renderCatEditor();
+}
+
+function closeCatEditor() {
+    const editor = document.getElementById("catEditor");
+    if (editor) editor.style.display = "none";
+}
+
+async function saveCatEditor() {
+    const s = _catEditorState;
+    const body = {
+        countries: [...s.countries].sort(),
+        sectors:   [...s.sectors].sort(),
+        groups:    [...s.groups].sort(),
+    };
+    try {
+        const r = await fetch(`/api/articles/${s.id}/categories`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+        });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        // Refresh detail panel
+        await selectArticle(s.id);
+        loadStats();
+    } catch (err) {
+        alert(`Failed to save: ${err.message}`);
+    }
 }
 
 // ── Tab switching ─────────────────────────────────────────────────────────

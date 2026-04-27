@@ -21,7 +21,7 @@ from pydantic import BaseModel
 
 from .. import config
 from ..db import get_connection
-from ..db.queries import purge_discards
+from ..db.queries import purge_discards, mark_article_categorized
 from ..utils import domain_from_url, base_url_from_url, normalize_url
 
 logger = logging.getLogger(__name__)
@@ -515,6 +515,31 @@ def purge_discards_endpoint():
         logger.error("DB error purging discards: %s", exc)
         raise HTTPException(status_code=500, detail="Database error")
     return result
+
+
+class CategoriesBody(BaseModel):
+    countries: list[str] = []
+    sectors: list[str] = []
+    groups: list[str] = []
+
+
+@app.patch("/api/articles/{article_id}/categories")
+def patch_article_categories(article_id: int, body: CategoriesBody):
+    import json
+    cats = {"countries": body.countries, "sectors": body.sectors, "groups": body.groups}
+    try:
+        with _get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT id FROM articles WHERE id = %s", (article_id,))
+                if cur.fetchone() is None:
+                    raise HTTPException(status_code=404, detail="Article not found")
+            mark_article_categorized(conn, article_id=article_id, categories_json=json.dumps(cats), reviewed=True)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("DB error patching categories for article %s: %s", article_id, exc)
+        raise HTTPException(status_code=500, detail="Database error")
+    return {"ok": True, "article_id": article_id, "categories": cats}
 
 
 @app.get("/api/stats")
