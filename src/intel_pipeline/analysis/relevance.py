@@ -65,7 +65,11 @@ SOURCE_RULES: dict[str, SourceRule] = {
         ),
     ),
     # The Guardian — keep geopolitics/tech, drop lifestyle/sport/culture
+    # /sitemap.xml → 404; Guardian serves sitemaps under /sitemaps/
     "theguardian.com": SourceRule(
+        blocked_sitemap_keywords=(
+            "/sitemap.xml",
+        ),
         allowed_article_path_prefixes=(
             "/world/",
             "/politics/",
@@ -110,6 +114,14 @@ SOURCE_RULES: dict[str, SourceRule] = {
     ),
     # BleepingComputer — domain-specific noise paths (common paths handled globally)
     "bleepingcomputer.com": SourceRule(
+        blocked_sitemap_keywords=(
+            "forums",
+            "topics",
+            "tutorials",
+            "glossary",
+            "startups",
+            "static",
+        ),
         blocked_article_path_prefixes=(
             "/startups/",
             "/tutorials/",
@@ -117,7 +129,13 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/write-for-bleepingcomputer/",
             "/chanelog/",
             "/welcome-guide/",
-        )
+            "/glossary/",
+            "/forums/",
+            "/tag/",
+            "/topic/",
+            "/rss/feeds/",
+            "/sitemap",
+        ),
     ),
     # PaloAlto — domain-specific irrelevant sections
     "paloaltonetworks.com": SourceRule(
@@ -140,6 +158,13 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/resources/",
             "/webinars/",
         )
+    ),
+    # CrowdStrike — falcon-sitemap and root sitemap both 404; only blog sitemaps are valid
+    "crowdstrike.com": SourceRule(
+        blocked_sitemap_keywords=(
+            "falcon-sitemap",
+            "sitemap",
+        ),
     ),
     # FBI — only the cyber division is relevant
     "fbi.gov": SourceRule(
@@ -169,7 +194,13 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/all",
         ),
     ),
-        # Schneier on Security — block archives older than 2021
+        # Check Point Research — /sitemap.xml consistently 504s; skip it
+    "research.checkpoint.com": SourceRule(
+        blocked_sitemap_keywords=(
+            "/sitemap.xml",
+        ),
+    ),
+    # Schneier on Security — block archives older than 2021
     "schneier.com": SourceRule(
         blocked_article_path_prefixes=(
             "/blog/archives/2005/",
@@ -257,16 +288,17 @@ def article_filter_reason(
 
     rule = _get_rule(source_domain)
 
+    path_slash = path if path.endswith("/") else path + "/"
     if (
         rule.blocked_article_path_prefixes
-        and any(path.startswith(prefix) for prefix in rule.blocked_article_path_prefixes)
+        and any(path_slash.startswith(prefix) for prefix in rule.blocked_article_path_prefixes)
     ):
         return "blocked article path"
 
     if (
         rule.allowed_article_path_prefixes
         and not any(
-            path.startswith(prefix) for prefix in rule.allowed_article_path_prefixes
+            path_slash.startswith(prefix) for prefix in rule.allowed_article_path_prefixes
         )
     ):
         return "article path is outside allowed scope"

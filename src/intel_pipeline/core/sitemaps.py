@@ -162,6 +162,10 @@ def iter_sitemap_urls(
             logger.warning("Failed to fetch sitemap %s: %s", current, exc)
             continue
 
+        if "<title>Just a moment</title>" in xml_text[:2000] or "awswaf" in xml_text[:2000] or "challenge-container" in xml_text[:2000]:
+            logger.warning("Bot/WAF challenge returned instead of sitemap %s, skipping", current)
+            continue
+
         try:
             root = ET.fromstring(xml_text)
         except Exception as exc:

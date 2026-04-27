@@ -466,7 +466,17 @@ def enrich_pending_articles(conn, http_client: HttpClient, robots: RobotsCache, 
             logger.exception("Enrichment failed: %s", article["url"])
 
 
-def run_pipeline(stop_event=None, source_id: int | None = None, force: bool = False) -> None:
+def run_pipeline(
+    stop_event=None,
+    source_id: int | None = None,
+    force: bool = False,
+    stage: str | None = None,
+) -> None:
+    """Run the pipeline.
+
+    stage: None = all stages, "ingest" = discovery/feed/sitemap only,
+           "enrich" = enrichment only.
+    """
     conn = get_connection(DATABASE_DSN)
 
     try:
@@ -480,23 +490,32 @@ def run_pipeline(stop_event=None, source_id: int | None = None, force: bool = Fa
 
         robots = RobotsCache(http_client)
 
-        if source_id is None:
-            register_feed_endpoints(conn)
-            register_sitemap_sources(conn)
+        run_ingest = stage in (None, "ingest")
+        run_enrich = stage in (None, "enrich")
+
+        if run_ingest:
+            if source_id is None:
+                register_feed_endpoints(conn)
+                register_sitemap_sources(conn)
+            else:
+                logger.info("Single-source ingest for source_id=%s (force=%s)", source_id, force)
+
+            if stop_event and stop_event.is_set(): return
+            ingest_feeds(conn, http_client, stop_event, source_id=source_id, force=force)
+
+            if stop_event and stop_event.is_set(): return
+            discover_sitemaps_for_sources(conn, http_client, stop_event, source_id=source_id, force=force)
+
+            if stop_event and stop_event.is_set(): return
+            ingest_sitemaps(conn, http_client, robots, stop_event, source_id=source_id, force=force)
         else:
-            logger.info("Single-source run for source_id=%s (force=%s)", source_id, force)
+            logger.info("Skipping ingest stage (stage=%s)", stage)
 
-        if stop_event and stop_event.is_set(): return
-        ingest_feeds(conn, http_client, stop_event, source_id=source_id, force=force)
-
-        if stop_event and stop_event.is_set(): return
-        discover_sitemaps_for_sources(conn, http_client, stop_event, source_id=source_id, force=force)
-
-        if stop_event and stop_event.is_set(): return
-        ingest_sitemaps(conn, http_client, robots, stop_event, source_id=source_id, force=force)
-
-        if stop_event and stop_event.is_set(): return
-        enrich_pending_articles(conn, http_client, robots, stop_event, source_id=source_id)
+        if run_enrich:
+            if stop_event and stop_event.is_set(): return
+            enrich_pending_articles(conn, http_client, robots, stop_event, source_id=source_id)
+        else:
+            logger.info("Skipping enrich stage (stage=%s)", stage)
 
         counts = get_counts(conn)
         logger.info("Run complete: %s", counts)

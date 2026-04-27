@@ -270,6 +270,7 @@ function switchTab(tab) {
     document.getElementById(`view-${tab}`).classList.remove("hidden");
     if (tab === "sources") loadSourcesView();
     if (tab === "pipeline") initPipelineTab();
+    if (tab === "ops") initOpsTab();
 }
 
 // ── Pipeline ──────────────────────────────────────────────────────────────
@@ -572,6 +573,131 @@ async function reloadSources() {
         }
         sel.value = current;
     } catch { }
+}
+
+// ── Ops tab ───────────────────────────────────────────────────────────────
+let _opsPollTimer = null;
+let _opsLogIndex = 0;
+
+function initOpsTab() {
+    pollOpsStatus();
+}
+
+async function opsStart(stage) {
+    const params = new URLSearchParams();
+    if (stage) params.set("stage", stage);
+    try {
+        const r = await fetch(`/api/pipeline/start?${params}`, { method: "POST" });
+        const d = await r.json();
+        if (!r.ok) { alert(d.detail || "Cannot start pipeline."); return; }
+        _opsLogIndex = 0;
+        document.getElementById("opsLog").innerHTML = "";
+        scheduleOpsPoll();
+        updateOpsUI({ status: "running" });
+    } catch (err) { alert("Network error: " + err.message); }
+}
+
+async function opsStop() {
+    try {
+        const r = await fetch("/api/pipeline/stop", { method: "POST" });
+        const d = await r.json();
+        if (!r.ok) { alert(d.detail || "Cannot stop pipeline."); return; }
+        updateOpsUI({ status: "stopping" });
+    } catch (err) { alert("Network error: " + err.message); }
+}
+
+async function pollOpsStatus() {
+    try {
+        const [sr, lr] = await Promise.all([
+            fetch("/api/pipeline/status"),
+            fetch(`/api/pipeline/logs?since=${_opsLogIndex}`),
+        ]);
+        const status = await sr.json();
+        const logData = await lr.json();
+
+        appendOpsLogs(logData.logs);
+        _opsLogIndex = logData.total;
+
+        updateOpsUI(status);
+
+        if (status.status === "running" || status.status === "stopping") {
+            scheduleOpsPoll();
+        } else {
+            clearOpsPollTimer();
+            loadStats();
+        }
+    } catch { scheduleOpsPoll(); }
+}
+
+function scheduleOpsPoll() {
+    clearOpsPollTimer();
+    _opsPollTimer = setTimeout(pollOpsStatus, 2000);
+}
+
+function clearOpsPollTimer() {
+    if (_opsPollTimer) { clearTimeout(_opsPollTimer); _opsPollTimer = null; }
+}
+
+function appendOpsLogs(lines) {
+    if (!lines.length) return;
+    const box = document.getElementById("opsLog");
+    const placeholder = box.querySelector(".log-placeholder");
+    if (placeholder) placeholder.remove();
+
+    const atBottom = box.scrollHeight - box.scrollTop <= box.clientHeight + 40;
+    for (const entry of lines) {
+        const div = document.createElement("div");
+        div.className = "log-line log-" + entry.level.toLowerCase();
+        const ts = new Date(entry.ts).toLocaleTimeString("en-GB", { hour12: false });
+        div.textContent = `[${ts}] ${entry.msg}`;
+        box.appendChild(div);
+    }
+    if (atBottom) box.scrollTop = box.scrollHeight;
+}
+
+function clearOpsLog() {
+    _opsLogIndex = 0;
+    document.getElementById("opsLog").innerHTML =
+        `<div class="log-placeholder">Log cleared.</div>`;
+}
+
+function updateOpsUI(status) {
+    const badge = document.getElementById("opsStatusBadge");
+    const timing = document.getElementById("opsTiming");
+    const stopBtn = document.getElementById("opsStopBtn");
+    const stageBtns = ["ingest", "enrich", "all"].map(s => document.getElementById(`opsBtn-${s}`));
+    const stageCards = ["ingest", "enrich", "all"].map(s => document.getElementById(`opsCard-${s}`));
+
+    const s = status.status;
+    badge.textContent = s;
+    badge.className = `pipeline-badge badge-${s}`;
+
+    const running = s === "running" || s === "stopping";
+    stageBtns.forEach(b => { if (b) b.disabled = running; });
+    stageCards.forEach(c => { if (c) c.classList.toggle("ops-stage-card--disabled", running); });
+    stopBtn.disabled = !running || s === "stopping";
+
+    if (status.started_at) {
+        const start = new Date(status.started_at).toLocaleTimeString("en-GB", { hour12: false });
+        if (status.finished_at) {
+            const end = new Date(status.finished_at).toLocaleTimeString("en-GB", { hour12: false });
+            const secs = Math.round((new Date(status.finished_at) - new Date(status.started_at)) / 1000);
+            timing.textContent = `${start} → ${end} (${secs}s)`;
+        } else {
+            timing.textContent = `Started ${start}`;
+        }
+    } else {
+        timing.textContent = "";
+    }
+
+    if (status.error) {
+        const box = document.getElementById("opsLog");
+        const div = document.createElement("div");
+        div.className = "log-line log-error";
+        div.textContent = `[ERROR] ${status.error}`;
+        box.appendChild(div);
+        box.scrollTop = box.scrollHeight;
+    }
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────

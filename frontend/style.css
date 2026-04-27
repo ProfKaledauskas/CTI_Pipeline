@@ -572,10 +572,9 @@
         padding: 12px 14px;
         overflow-y: auto;
         font-family: 'Nimbus Mono PS', 'Courier New', monospace;
-        font-size: 0.76rem;
+        font-size: 0.88rem;
         line-height: 1.6;
         min-height: 0;
-        font-size: 1.2rem;
     }
 
     .log-placeholder {
@@ -867,4 +866,74 @@
     .btn-scrape:disabled {
         opacity: 0.5;
         cursor: not-allowed;
+    }
+
+    /* ── Ops tab ─────────────────────────────────────────────────── */
+    .ops-panel {
+        padding: 20px 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        height: calc(100vh - 132px);
+        box-sizing: border-box;
+    }
+
+    .ops-status-bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 10px 16px;
+    }
+
+    .ops-stages {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 14px;
+    }
+
+    @media (max-width: 720px) {
+        .ops-stages { grid-template-columns: 1fr; }
+    }
+
+    .ops-stage-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 18px 16px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        transition: border-color 0.15s;
+    }
+
+    .ops-stage-card:hover:not(.ops-stage-card--disabled) {
+        border-color: var(--accent2);
+    }
+
+    .ops-stage-card--disabled {
+        opacity: 0.5;
+    }
+
+    .ops-stage-title {
+        font-family: 'Nimbus Mono PS', 'Courier New', monospace;
+        font-size: 0.82rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.07em;
+        color: var(--accent2);
+    }
+
+    .ops-stage-desc {
+        font-size: 0.8rem;
+        color: var(--muted);
+        line-height: 1.5;
+        flex: 1;
+    }
+
+    .ops-stage-btn {
+        align-self: flex-start;
+        margin-top: 4px;
     }

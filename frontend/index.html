@@ -57,7 +57,7 @@
   <nav class="tab-nav">
     <button class="tab-btn active" id="tab-feed" onclick="switchTab('feed')">Feed</button>
     <button class="tab-btn" id="tab-sources" onclick="switchTab('sources')">Sources</button>
-    <button class="tab-btn" id="tab-pipeline" onclick="switchTab('pipeline')">Pipeline</button>
+    <button class="tab-btn" id="tab-ops" onclick="switchTab('ops')">Run Ops</button>
   </nav>
 
   <!-- Feed view -->
@@ -110,28 +110,47 @@
     </div>
   </div>
 
-  <!-- Pipeline view -->
-  <div class="tab-view hidden" id="view-pipeline">
-    <div class="pipeline-panel">
-      <div class="pipeline-controls">
-        <div class="pipeline-status-row">
-          <span class="pipeline-status-label">Status:</span>
-          <span id="pipelineStatusBadge" class="pipeline-badge badge-idle">idle</span>
-          <span id="pipelineTiming" class="pipeline-timing"></span>
+  <!-- Ops view -->
+  <div class="tab-view hidden" id="view-ops">
+    <div class="ops-panel">
+
+      <div class="ops-status-bar">
+        <span class="pipeline-status-label">Status:</span>
+        <span id="opsStatusBadge" class="pipeline-badge badge-idle">idle</span>
+        <span id="opsTiming" class="pipeline-timing"></span>
+        <button class="btn btn-stop" id="opsStopBtn" onclick="opsStop()" disabled style="margin-left:auto">&#9632; Stop</button>
+      </div>
+
+      <div class="ops-stages">
+
+        <div class="ops-stage-card" id="opsCard-ingest">
+          <div class="ops-stage-title">Ingest Sources</div>
+          <div class="ops-stage-desc">Fetch RSS/Atom feeds, discover sitemap endpoints via robots.txt, and crawl sitemaps. Adds newly found articles with status <span class="badge badge-discovered">discovered</span>.</div>
+          <button class="btn ops-stage-btn" id="opsBtn-ingest" onclick="opsStart('ingest')">&#9654; Run Ingest</button>
         </div>
-        <div class="pipeline-btns">
-          <button class="btn" id="pipelineStartBtn" onclick="pipelineStart()">&#9654; Start Full Scrape</button>
-          <button class="btn btn-stop" id="pipelineStopBtn" onclick="pipelineStop()" disabled>&#9632; Stop</button>
+
+        <div class="ops-stage-card" id="opsCard-enrich">
+          <div class="ops-stage-title">Enrich Articles</div>
+          <div class="ops-stage-desc">Fetch full article text, extract threat indicators (CVEs, IPs, hashes), deduplicate, and promote articles to status <span class="badge badge-enriched">enriched</span>.</div>
+          <button class="btn ops-stage-btn" id="opsBtn-enrich" onclick="opsStart('enrich')">&#9654; Run Enrich</button>
         </div>
+
+        <div class="ops-stage-card" id="opsCard-all">
+          <div class="ops-stage-title">Full Pipeline</div>
+          <div class="ops-stage-desc">Run all stages in sequence: ingest sources, then enrich all pending articles. Equivalent to the Pipeline tab start.</div>
+          <button class="btn ops-stage-btn" id="opsBtn-all" onclick="opsStart(null)">&#9654; Run All</button>
+        </div>
+
       </div>
 
       <div class="pipeline-log-header">
         <span class="pipeline-log-title">Live Log</span>
-        <button class="btn btn-ghost btn-xs" onclick="clearPipelineLog()">Clear</button>
+        <button class="btn btn-ghost btn-xs" onclick="clearOpsLog()">Clear</button>
       </div>
-      <div class="pipeline-log" id="pipelineLog">
-        <div class="log-placeholder">Start the pipeline to see live output.</div>
+      <div class="pipeline-log" id="opsLog">
+        <div class="log-placeholder">Launch a stage to see live output.</div>
       </div>
+
     </div>
   </div>
 
