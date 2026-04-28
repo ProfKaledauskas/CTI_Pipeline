@@ -10,6 +10,7 @@ from .sitemaps import discover_sitemap_endpoints, iter_sitemap_urls
 from ..analysis import article_filter_reason, sitemap_filter_reason, extract_indicators
 from ..analysis.categories import extract_categories
 from ..config import (
+    CATEGORIZE_LIMIT_PER_RUN,
     DATABASE_DSN,
     ENRICH_LIMIT_PER_RUN,
     FEED_FETCH_INTERVAL_SECONDS,
@@ -27,6 +28,7 @@ from ..config import (
 from ..db import (
     find_duplicate_primary,
     get_article_by_url,
+    get_articles_by_urls_batch,
     get_connection,
     get_counts,
     get_pending_articles,
@@ -183,6 +185,8 @@ def ingest_feeds(conn, http_client: HttpClient, stop_event=None, source_id: int 
             saved = 0
             skipped_irrelevant = 0
 
+            # Pre-filter items before batch DB lookup
+            candidate_items = []
             for item in parsed.items:
                 if not _is_same_source_domain(item.url, source_domain):
                     logger.warning(
@@ -191,21 +195,22 @@ def ingest_feeds(conn, http_client: HttpClient, stop_event=None, source_id: int 
                         item.url,
                     )
                     continue
-
                 filter_reason = article_filter_reason(
                     item.url, item.title, item.summary, source_domain,
                 )
                 if filter_reason:
                     skipped_irrelevant += 1
                     continue
-
                 if item.published_at and item.published_at < MIN_ARTICLE_DATE:
                     skipped_irrelevant += 1
                     logger.debug("Skipping old feed item: %s (%s)", item.url, item.published_at.date())
                     continue
+                candidate_items.append(item)
 
-                existing = get_article_by_url(conn, item.url)
+            existing_map = get_articles_by_urls_batch(conn, [i.url for i in candidate_items])
 
+            for item in candidate_items:
+                existing = existing_map.get(item.url)
                 discovered_via_json = _merge_json_list(
                     existing["discovered_via_json"] if existing else None, "feed",
                 )
@@ -213,7 +218,6 @@ def ingest_feeds(conn, http_client: HttpClient, stop_event=None, source_id: int 
                     existing["discovery_sources_json"] if existing else None,
                     endpoint["url"],
                 )
-
                 upsert_article(
                     conn,
                     source_id=endpoint_source_id,
@@ -311,34 +315,38 @@ def ingest_sitemaps(conn, http_client: HttpClient, robots: RobotsCache, stop_eve
                 else domain_from_url(endpoint["url"])
             )
 
+            # Pre-filter before batch DB lookup
+            candidate_items = []
+            ep_source_id = endpoint["source_id"]
             for item in items:
                 if not is_probably_content_url(item.url):
                     continue
-
                 if not robots.is_allowed(item.url):
                     logger.debug("robots.txt disallows sitemap article: %s", item.url)
                     skipped_irrelevant += 1
                     continue
-
                 filter_reason = article_filter_reason(item.url, None, None, source_domain)
                 if filter_reason:
                     skipped_irrelevant += 1
                     continue
+                candidate_items.append(item)
 
-                source_id = endpoint["source_id"]
-                if source_id is None:
-                    source = _ensure_source(conn, item.url)
-                    source_id = source["id"]
-                    source_domain = source["domain"]
-                    upsert_endpoint(
-                        conn,
-                        endpoint_type="sitemap",
-                        url=endpoint["url"],
-                        source_id=source_id,
-                    )
+            # Resolve source_id once if needed (happens when endpoint has no source yet)
+            if ep_source_id is None and candidate_items:
+                source = _ensure_source(conn, candidate_items[0].url)
+                ep_source_id = source["id"]
+                source_domain = source["domain"]
+                upsert_endpoint(
+                    conn,
+                    endpoint_type="sitemap",
+                    url=endpoint["url"],
+                    source_id=ep_source_id,
+                )
 
-                existing = get_article_by_url(conn, item.url)
+            existing_map = get_articles_by_urls_batch(conn, [i.url for i in candidate_items])
 
+            for item in candidate_items:
+                existing = existing_map.get(item.url)
                 discovered_via_json = _merge_json_list(
                     existing["discovered_via_json"] if existing else None, "sitemap",
                 )
@@ -346,10 +354,9 @@ def ingest_sitemaps(conn, http_client: HttpClient, robots: RobotsCache, stop_eve
                     existing["discovery_sources_json"] if existing else None,
                     endpoint["url"],
                 )
-
                 upsert_article(
                     conn,
-                    source_id=source_id,
+                    source_id=ep_source_id,
                     url=item.url,
                     title=None,
                     summary=None,
@@ -469,9 +476,6 @@ def enrich_pending_articles(conn, http_client: HttpClient, robots: RobotsCache, 
             logger.exception("Enrichment failed: %s", article["url"])
 
 
-CATEGORIZE_LIMIT_PER_RUN = 2000
-
-
 def categorize_articles(
     conn,
     stop_event=None,
@@ -486,10 +490,8 @@ def categorize_articles(
             return
 
         try:
-            # For duplicate articles, fetch text from canonical
             text = article.get("article_text")
             if text is None and article.get("canonical_id"):
-                from ..db import get_article_by_url as _unused  # noqa: avoid circular; use direct query
                 with conn.cursor() as cur:
                     cur.execute("SELECT article_text FROM articles WHERE id = %s", (article["canonical_id"],))
                     row = cur.fetchone()

@@ -40,10 +40,8 @@ class DomainRateLimiter:
                 if remaining <= 0:
                     self._last_request_started_at[domain] = now
                     return
+                # Release lock before sleeping so other domains aren't blocked
+                sleep_for = remaining
 
-            logger.debug(
-                "Rate limiting domain %s; sleeping %.2fs",
-                domain,
-                remaining,
-            )
-            time.sleep(remaining)
+            logger.debug("Rate limiting domain %s; sleeping %.2fs", domain, sleep_for)
+            time.sleep(sleep_for)

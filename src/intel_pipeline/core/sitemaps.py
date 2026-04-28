@@ -147,8 +147,9 @@ def iter_sitemap_urls(
     pending: list[str] = [normalize_url(sitemap_url)]
     seen_sitemaps: set[str] = set()
     allowed_domain = domain_from_url(sitemap_url)
+    unlimited = max_urls <= 0
 
-    while pending and len(results) < max_urls:
+    while pending and (unlimited or len(results) < max_urls):
         current = pending.pop(0)
         if not current or current in seen_sitemaps:
             continue
@@ -169,16 +170,17 @@ def iter_sitemap_urls(
         try:
             root = ET.fromstring(xml_text)
         except Exception as exc:
-            remaining = max_urls - len(results)
+            remaining = (max_urls - len(results)) if not unlimited else max_plaintext_urls_per_sitemap
 
-            if remaining <= 0:
+            if not unlimited and remaining <= 0:
                 break
 
             if _looks_like_plaintext_url_sitemap(current):
+                plain_limit = remaining if max_plaintext_urls_per_sitemap <= 0 else min(remaining, max_plaintext_urls_per_sitemap)
                 plaintext_items = _extract_plaintext_url_items(
                     xml_text,
                     allowed_domain,
-                    min(remaining, max_plaintext_urls_per_sitemap),
+                    plain_limit,
                 )
                 if plaintext_items:
                     logger.warning(
@@ -236,7 +238,7 @@ def iter_sitemap_urls(
                     continue
                 lastmod_at = _parse_datetime(_child_text(node, "lastmod"))
                 results.append(SitemapItem(url=normalized, lastmod_at=lastmod_at))
-                if len(results) >= max_urls:
+                if not unlimited and len(results) >= max_urls:
                     break
 
         else:

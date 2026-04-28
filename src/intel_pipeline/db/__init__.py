@@ -1,6 +1,7 @@
 from .queries import (
     find_duplicate_primary,
     get_article_by_url,
+    get_articles_by_urls_batch,
     get_connection,
     get_counts,
     get_pending_articles,
@@ -29,6 +30,7 @@ from .queries import (
 __all__ = [
     "find_duplicate_primary",
     "get_article_by_url",
+    "get_articles_by_urls_batch",
     "get_connection",
     "get_counts",
     "get_pending_articles",

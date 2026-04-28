@@ -431,12 +431,26 @@ def get_article_by_url(conn: psycopg.Connection, url: str) -> dict | None:
     return row
 
 
+def get_articles_by_urls_batch(conn: psycopg.Connection, urls: list[str]) -> dict[str, dict]:
+    """Return {url: article_row} for all urls that already exist in the DB."""
+    if not urls:
+        return {}
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT id, url, discovered_via_json, discovery_sources_json FROM articles WHERE url = ANY(%s)",
+            (urls,),
+        )
+        rows = cur.fetchall()
+    return {r["url"]: r for r in rows}
+
+
 def get_pending_articles(
     conn: psycopg.Connection,
     limit: int,
     source_id: int | None = None,
 ) -> list[dict]:
     source_clause = "AND source_id = %s" if source_id is not None else ""
+    limit_clause = "" if limit <= 0 else "LIMIT %s"
     query = f"""
     SELECT *
     FROM articles
@@ -451,13 +465,14 @@ def get_pending_articles(
         )
       {source_clause}
     ORDER BY COALESCE(published_at, first_seen_at) DESC NULLS LAST, id DESC
-    LIMIT %s
+    {limit_clause}
     """
 
     params: list = ["HTTP 404%", "HTTP 410%"]
     if source_id is not None:
         params.append(source_id)
-    params.append(limit)
+    if limit > 0:
+        params.append(limit)
 
     with conn.cursor() as cur:
         cur.execute(query, params)
@@ -624,6 +639,7 @@ def get_uncategorized_articles(
     source_id: int | None = None,
 ) -> list[dict]:
     source_clause = "AND source_id = %s" if source_id is not None else ""
+    limit_clause = "" if limit <= 0 else "LIMIT %s"
     query = f"""
     SELECT id, title, summary, article_text, canonical_id
     FROM articles
@@ -632,12 +648,13 @@ def get_uncategorized_articles(
       AND (categories_json IS NULL OR categories_json = 'null')
       {source_clause}
     ORDER BY COALESCE(published_at, first_seen_at) DESC NULLS LAST
-    LIMIT %s
+    {limit_clause}
     """
     params: list = []
     if source_id is not None:
         params.append(source_id)
-    params.append(limit)
+    if limit > 0:
+        params.append(limit)
 
     with conn.cursor() as cur:
         cur.execute(query, params)
