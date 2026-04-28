@@ -6,7 +6,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Threat Intelligence Pipeline</title>
   <link rel="stylesheet" href="/static/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
   <script src="/static/logic.js" defer></script>
+  <script src="/static/dashboard.js" defer></script>
 </head>
 
 <body>
@@ -58,6 +60,7 @@
     <button class="tab-btn active" id="tab-feed" onclick="switchTab('feed')">Feed</button>
     <button class="tab-btn" id="tab-sources" onclick="switchTab('sources')">Sources</button>
     <button class="tab-btn" id="tab-ops" onclick="switchTab('ops')">Run Ops</button>
+    <button class="tab-btn" id="tab-dashboard" onclick="switchTab('dashboard')">Dashboard</button>
   </nav>
 
   <!-- Feed view -->
@@ -157,6 +160,17 @@
         <div class="log-placeholder">Launch a stage to see live output.</div>
       </div>
 
+    </div>
+  </div>
+
+  <!-- Dashboard view -->
+  <div class="tab-view hidden" id="view-dashboard">
+    <div class="dash-toolbar">
+      <span class="dash-title">Intelligence Dashboard</span>
+      <button class="btn btn-ghost" onclick="loadDashboard()">&#8635; Refresh</button>
+    </div>
+    <div id="dashContent" class="dash-content">
+      <div class="dash-loading">Switch to this tab to load.</div>
     </div>
   </div>
 

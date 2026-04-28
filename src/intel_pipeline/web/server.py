@@ -250,6 +250,7 @@ def list_articles(
     source_id: Optional[int] = Query(None, description="Filter by source ID"),
     date_from: Optional[date] = Query(None, description="Published on or after (YYYY-MM-DD)"),
     date_to: Optional[date] = Query(None, description="Published on or before (YYYY-MM-DD)"),
+    country: Optional[str] = Query(None, description="Filter by country in categories_json"),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
 ):
@@ -281,6 +282,12 @@ def list_articles(
             "(a.title ILIKE %s OR a.summary ILIKE %s OR a.article_text ILIKE %s)"
         )
         params.extend([kw, kw, kw])
+
+    if country and country.strip():
+        conditions.append(
+            "a.categories_json::jsonb -> 'countries' @> %s::jsonb"
+        )
+        params.append(json.dumps([country.strip()]))
 
     where_clause = ("WHERE " + " AND ".join(conditions)) if conditions else ""
 
@@ -540,6 +547,160 @@ def patch_article_categories(article_id: int, body: CategoriesBody):
         logger.error("DB error patching categories for article %s: %s", article_id, exc)
         raise HTTPException(status_code=500, detail="Database error")
     return {"ok": True, "article_id": article_id, "categories": cats}
+
+
+@app.get("/api/dashboard/country-timeline")
+def get_country_timeline(
+    countries: str = Query("", description="Comma-separated country names"),
+    sector: Optional[str] = Query(None, description="Filter by sector"),
+    days: int = Query(90, ge=7, le=365),
+):
+    import json as _json
+    from collections import Counter
+    selected = [c.strip() for c in countries.split(",") if c.strip()]
+    if not selected:
+        return {"countries": [], "days": [], "series": {}}
+
+    with _get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT DATE(COALESCE(published_at, first_seen_at)) AS day,
+                       categories_json
+                FROM articles
+                WHERE categories_json IS NOT NULL AND categories_json <> 'null'
+                  AND COALESCE(published_at, first_seen_at) >= NOW() - INTERVAL '%s days'
+                ORDER BY day
+            """ % int(days))
+            rows = cur.fetchall()
+
+    day_set = set()
+    series: dict = {c: Counter() for c in selected}
+
+    for row in rows:
+        try:
+            cats = _json.loads(row["categories_json"])
+        except Exception:
+            continue
+        row_countries = cats.get("countries") or []
+        row_sectors   = cats.get("sectors")   or []
+        if sector and sector not in row_sectors:
+            continue
+        day = str(row["day"])
+        day_set.add(day)
+        for c in selected:
+            if c in row_countries:
+                series[c][day] += 1
+
+    all_days = sorted(day_set)
+    return {
+        "countries": selected,
+        "days": all_days,
+        "series": {c: [series[c].get(d, 0) for d in all_days] for c in selected},
+    }
+
+
+@app.get("/api/dashboard")
+def get_dashboard():
+    """Aggregated data for the dashboard charts."""
+    with _get_conn() as conn:
+        with conn.cursor() as cur:
+
+            # 1. Volume over time — articles per day (last 90 days, enriched only)
+            cur.execute("""
+                SELECT DATE(COALESCE(published_at, first_seen_at)) AS day, COUNT(*) AS cnt
+                FROM articles
+                WHERE status = 'enriched'
+                  AND COALESCE(published_at, first_seen_at) >= NOW() - INTERVAL '90 days'
+                GROUP BY day ORDER BY day
+            """)
+            volume = [{"day": str(r["day"]), "cnt": r["cnt"]} for r in cur.fetchall()]
+
+            # 2. Top countries
+            cur.execute("""
+                SELECT categories_json FROM articles
+                WHERE categories_json IS NOT NULL AND categories_json <> 'null'
+            """)
+            from collections import Counter
+            import json as _json
+            country_cnt: Counter = Counter()
+            sector_cnt:  Counter = Counter()
+            group_cnt:   Counter = Counter()
+            cooccur: dict = {}   # sector -> country -> count
+            apt_timeline: dict = {}  # group -> list of days
+
+            for row in cur.fetchall():
+                try:
+                    cats = _json.loads(row["categories_json"])
+                except Exception:
+                    continue
+                countries = cats.get("countries") or []
+                sectors   = cats.get("sectors")   or []
+                groups    = cats.get("groups")     or []
+                country_cnt.update(countries)
+                sector_cnt.update(sectors)
+                group_cnt.update(groups)
+                for sector in sectors:
+                    for country in countries:
+                        cooccur.setdefault(sector, Counter())[country] += 1
+
+            # 3. Source breakdown — per source: enriched / discovered / error
+            cur.execute("""
+                SELECT s.name, s.domain,
+                    COUNT(*) FILTER (WHERE a.status='enriched')   AS enriched,
+                    COUNT(*) FILTER (WHERE a.status='discovered') AS discovered,
+                    COUNT(*) FILTER (WHERE a.status='error')      AS error
+                FROM sources s
+                LEFT JOIN articles a ON a.source_id = s.id
+                GROUP BY s.id, s.name, s.domain
+                ORDER BY (COUNT(*) FILTER (WHERE a.status='enriched')) DESC
+                LIMIT 15
+            """)
+            sources = [dict(r) for r in cur.fetchall()]
+            for s in sources:
+                s["label"] = s["name"] or s["domain"]
+
+            # 4. APT timeline — articles per day per group (last 90 days, top 10 groups)
+            top_groups = [g for g, _ in group_cnt.most_common(10)]
+            apt_timeline_rows: list = []
+            if top_groups:
+                cur.execute("""
+                    SELECT DATE(COALESCE(published_at, first_seen_at)) AS day,
+                           categories_json
+                    FROM articles
+                    WHERE categories_json IS NOT NULL AND categories_json <> 'null'
+                      AND COALESCE(published_at, first_seen_at) >= NOW() - INTERVAL '90 days'
+                    ORDER BY day
+                """)
+                apt_day_cnt: dict = {}  # group -> day -> count
+                for row in cur.fetchall():
+                    try:
+                        cats = _json.loads(row["categories_json"])
+                    except Exception:
+                        continue
+                    day = str(row["day"])
+                    for g in (cats.get("groups") or []):
+                        if g in top_groups:
+                            apt_day_cnt.setdefault(g, Counter())[day] += 1
+                apt_timeline_rows = [
+                    {"group": g, "days": dict(apt_day_cnt.get(g, {}))}
+                    for g in top_groups
+                ]
+
+    # Serialise co-occurrence: sector -> [{country, count}]
+    cooccur_out = {
+        sector: [{"country": c, "count": n} for c, n in cnts.most_common(10)]
+        for sector, cnts in cooccur.items()
+    }
+
+    return {
+        "volume":       volume,
+        "top_countries": [{"name": k, "count": v} for k, v in country_cnt.most_common(20)],
+        "top_sectors":   [{"name": k, "count": v} for k, v in sector_cnt.most_common(10)],
+        "top_groups":    [{"name": k, "count": v} for k, v in group_cnt.most_common(20)],
+        "sources":       sources,
+        "cooccurrence":  cooccur_out,
+        "apt_timeline":  apt_timeline_rows,
+    }
 
 
 @app.get("/api/stats")

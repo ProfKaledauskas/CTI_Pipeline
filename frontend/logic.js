@@ -2,6 +2,7 @@
 let currentPage = 1;
 let currentQuery = "";
 let activeCardId = null;
+let currentCountryFilter = "";
 
 // ── Init ─────────────────────────────────────────────────────────────────
 document.addEventListener("DOMContentLoaded", () => {
@@ -66,6 +67,9 @@ async function loadFeed(page) {
     if (dateFrom) params.set("date_from", dateFrom);
     if (dateTo)   params.set("date_to", dateTo);
     if (currentQuery) params.set("q", currentQuery);
+    if (currentCountryFilter) params.set("country", currentCountryFilter);
+
+    _renderCountryFilterPill();
 
     const list = document.getElementById("articleList");
     list.innerHTML = `<div style="text-align:center;padding:40px"><span class="spinner"></span></div>`;
@@ -106,15 +110,19 @@ function renderCard(a) {
 
     const ind = a.indicators || {};
     const cat = a.categories || {};
-    const chips = [
+    const allChips = [
+        ...(cat.countries || []).map(v => `<span class="chip chip-country">${escHtml(v)}</span>`),
+        ...(cat.sectors || []).map(v => `<span class="chip chip-sector">${escHtml(v)}</span>`),
+        ...(cat.groups || []).map(v => `<span class="chip chip-group">${escHtml(v)}</span>`),
         ...(ind.cves || []).slice(0, 3).map(v => `<span class="chip chip-cve">${v}</span>`),
         ...(ind.ips || []).slice(0, 2).map(v => `<span class="chip chip-ip">${v}</span>`),
         ...(ind.hashes || []).slice(0, 1).map(v => `<span class="chip chip-hash">${v.slice(0, 12)}…</span>`),
         ...(ind.emails || []).slice(0, 1).map(v => `<span class="chip chip-email">${v}</span>`),
-        ...(cat.countries || []).slice(0, 2).map(v => `<span class="chip chip-country">${escHtml(v)}</span>`),
-        ...(cat.sectors || []).slice(0, 2).map(v => `<span class="chip chip-sector">${escHtml(v)}</span>`),
-        ...(cat.groups || []).slice(0, 2).map(v => `<span class="chip chip-group">${escHtml(v)}</span>`),
     ];
+    const MAX_CHIPS = 15;
+    const chips = allChips.length > MAX_CHIPS
+        ? [...allChips.slice(0, MAX_CHIPS), `<span class="chip chip-more">+${allChips.length - MAX_CHIPS}</span>`]
+        : allChips;
 
     return `
       <div class="article-card" id="card-${a.id}" onclick="selectArticle(${a.id})">
@@ -162,6 +170,35 @@ function doSearch() {
 function clearSearch() {
     currentQuery = "";
     document.getElementById("searchInput").value = "";
+    loadFeed(1);
+}
+
+function _renderCountryFilterPill() {
+    let pill = document.getElementById("countryFilterPill");
+    if (!currentCountryFilter) {
+        if (pill) pill.remove();
+        return;
+    }
+    if (!pill) {
+        pill = document.createElement("span");
+        pill.id = "countryFilterPill";
+        pill.className = "country-filter-pill";
+        document.querySelector(".feed-controls").appendChild(pill);
+    }
+    pill.innerHTML = `&#127758; ${currentCountryFilter} <button onclick="clearCountryFilter()" title="Clear country filter">&times;</button>`;
+}
+
+function clearCountryFilter() {
+    currentCountryFilter = "";
+    loadFeed(1);
+}
+
+function navigateToFeedByCountryDay(country, day) {
+    currentCountryFilter = country;
+    document.getElementById("dateFrom").value = day;
+    document.getElementById("dateTo").value = day;
+    document.getElementById("statusFilter").value = "enriched";
+    switchTab("feed");
     loadFeed(1);
 }
 
@@ -395,6 +432,7 @@ function switchTab(tab) {
     if (tab === "sources") loadSourcesView();
     if (tab === "pipeline") initPipelineTab();
     if (tab === "ops") initOpsTab();
+    if (tab === "dashboard") loadDashboard();
 }
 
 // ── Pipeline ──────────────────────────────────────────────────────────────
