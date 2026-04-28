@@ -200,6 +200,29 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/sitemap.xml",
         ),
     ),
+    # Reuters — large general news site; only keep relevant geopolitical/cyber sections
+    "reuters.com": SourceRule(
+        blocked_sitemap_keywords=(
+            "/sports/",
+            "/entertainment/",
+            "/lifestyle/",
+            "/health/",
+            "/science/",
+            "/markets/",
+            "/business/",
+            "/sustainability/",
+            "/legal/",
+        ),
+        allowed_article_path_prefixes=(
+            "/world/us/",
+            "/world/china/",
+            "/world/europe/",
+            "/world/ukraine-russia-war/",
+            "/technology/cybersecurity/",
+            "/investigations/",
+            "/world/middle-east/",
+        ),
+    ),
     # Schneier on Security — block archives older than 2021
     "schneier.com": SourceRule(
         blocked_article_path_prefixes=(
