@@ -2,13 +2,14 @@ from collections import Counter
 from datetime import datetime, timezone
 import logging
 
-MIN_ARTICLE_DATE = datetime(2020, 1, 1, tzinfo=timezone.utc)
+MIN_ARTICLE_DATE = datetime(2023, 1, 1, tzinfo=timezone.utc)
 
 from .articles import extract_article
 from .feeds import parse_feed
 from .sitemaps import discover_sitemap_endpoints, iter_sitemap_urls
 from ..analysis import article_filter_reason, sitemap_filter_reason, extract_indicators
 from ..analysis.categories import extract_categories
+from ..analysis.cyber_gate import is_cyber_relevant
 from ..config import (
     CATEGORIZE_LIMIT_PER_RUN,
     DATABASE_DSN,
@@ -456,7 +457,21 @@ def enrich_pending_articles(conn, http_client: HttpClient, robots: RobotsCache, 
             resolved_date = extracted.published_at or article["published_at"]
             if resolved_date and resolved_date < MIN_ARTICLE_DATE:
                 mark_article_outdated(conn, article_id=article["id"], title=extracted.title or article.get("title"), published_at=resolved_date)
-                logger.info("Skipping pre-2020 article id=%s date=%s", article["id"], resolved_date.date())
+                logger.info("Skipping pre-2023 article id=%s date=%s", article["id"], resolved_date.date())
+                continue
+
+            if not is_cyber_relevant(text, source_domain):
+                mark_article_filtered(
+                    conn,
+                    article_id=article["id"],
+                    reason="no cyber relevance",
+                    title=extracted.title or article.get("title"),
+                    published_at=resolved_date,
+                )
+                logger.info(
+                    "Filtered (no cyber relevance) id=%s | url=%s",
+                    article["id"], article["url"],
+                )
                 continue
 
             mark_article_enriched(

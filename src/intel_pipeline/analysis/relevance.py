@@ -3,6 +3,7 @@ from urllib.parse import urlparse
 
 
 GLOBAL_BLOCKED_PATHS: frozenset[str] = frozenset({
+    "/",
     "/about",
     "/about/",
     "/contact",
@@ -39,6 +40,35 @@ GLOBAL_BLOCKED_PATHS: frozenset[str] = frozenset({
     "/legal/",
     "/cookie-policy",
     "/cookie-policy/",
+    "/subscribe",
+    "/subscribe/",
+    "/unsubscribe",
+    "/unsubscribe/",
+    "/rss",
+    "/rss/",
+    "/feed",
+    "/feed/",
+    "/sitemap",
+    "/sitemap/",
+    "/sitemap.xml",
+    "/tag",
+    "/tag/",
+    "/tags",
+    "/tags/",
+    "/author",
+    "/author/",
+    "/authors",
+    "/authors/",
+    "/archive",
+    "/archive/",
+    "/search",
+    "/search/",
+    "/category",
+    "/category/",
+    "/categories",
+    "/categories/",
+    "/page",
+    "/page/",
 })
 
 
@@ -110,6 +140,42 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/cars/",
             "/gaming/",
             "/download/",
+            "/food/",
+            "/health/",
+        ),
+    ),
+    # Techzine — general IT news; block index/navigation pages
+    "techzine.eu": SourceRule(
+        blocked_article_path_prefixes=(
+            "/topstories",
+            "/insights",
+            "/events/",
+            "/whitepapers/",
+            "/webinars/",
+            "/podcasts/",
+        ),
+    ),
+    # SecurityWeek — block bare index pages that slip through
+    "securityweek.com": SourceRule(
+        blocked_article_path_prefixes=(
+            "/news",
+            "/topic/",
+        ),
+    ),
+    # Krebs on Security — block evergreen resource/about pages
+    "krebsonsecurity.com": SourceRule(
+        blocked_article_path_prefixes=(
+            "/about",
+            "/cpm",
+            "/spam-nation",
+            "/banking-on",
+            "/tools-for",
+            "/password-dos",
+            "/all-about-skimmers",
+            "/online-banking",
+            "/who-is-anna",
+            "/early-saintd",
+            "/subscribe",
         ),
     ),
     # BleepingComputer — domain-specific noise paths (common paths handled globally)
@@ -135,6 +201,7 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/topic/",
             "/rss/feeds/",
             "/sitemap",
+            "/microsoft-windows-10-themes/",
         ),
     ),
     # PaloAlto — domain-specific irrelevant sections
@@ -166,6 +233,34 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "sitemap",
         ),
     ),
+    # CNN — feed produces almost no useful content; only keep technology and cybersecurity paths
+    "cnn.com": SourceRule(
+        allowed_article_path_prefixes=(
+            "/2026/",
+            "/2025/",
+        ),
+        blocked_article_path_prefixes=(
+            "/entertainment/",
+            "/sport/",
+            "/style/",
+            "/travel/",
+            "/health/",
+            "/food/",
+            "/weather/",
+        ),
+        required_text_keywords=(
+            "cyber", "hack", "security", "malware", "breach", "vulnerability",
+        ),
+    ),
+    # Politico — all articles are /news/ paths with no cyber-specific subdirectory;
+    # rely on the cyber gate (Phase 1) for relevance; block newsletters to avoid duplication
+    "politico.com": SourceRule(
+        blocked_article_path_prefixes=(
+            "/newsletters/",
+            "/live-updates/",
+            "/magazine/",
+        ),
+    ),
     # FBI — only the cyber division is relevant
     "fbi.gov": SourceRule(
         allowed_article_path_prefixes=(
@@ -182,22 +277,44 @@ SOURCE_RULES: dict[str, SourceRule] = {
     "securelist.com": SourceRule(
         blocked_article_path_prefixes=(
             "/map",
-            "/subscribe",
             "/subscription",
-            "/unsubscribe",
             "/preferences",
             "/thank-you",
-            "/authors",
-            "/categories",
             "/threat-categories",
             "/user-profile",
             "/all",
         ),
     ),
-        # Check Point Research — /sitemap.xml consistently 504s; skip it
+    # Check Point Research — /sitemap.xml consistently 504s; skip it
     "research.checkpoint.com": SourceRule(
         blocked_sitemap_keywords=(
             "/sitemap.xml",
+        ),
+    ),
+    # CCDCOE Cyber Law — MediaWiki site; block navigation, glossary, and category index pages.
+    # All prefixes lowercase — article_filter_reason lowercases the path before matching.
+    "cyberlaw.ccdcoe.org": SourceRule(
+        blocked_article_path_prefixes=(
+            "/wiki/faq",
+            "/wiki/people",
+            "/wiki/sandbox",
+            "/wiki/glossary",
+            "/wiki/keywords",
+            "/wiki/main_page",
+            "/wiki/bibliography",
+            "/wiki/template:",
+            "/wiki/category:",
+            "/wiki/special:",
+            "/wiki/help:",
+        ),
+    ),
+    # The Register — block static about/resource pages that appear as articles
+    "theregister.com": SourceRule(
+        blocked_article_path_prefixes=(
+            "/offbeat/about_us",
+            "/lectures",
+            "/vendor/",
+            "/special-reports/",
         ),
     ),
     # Reuters — large general news site; only keep relevant geopolitical/cyber sections
@@ -223,7 +340,7 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/world/middle-east/",
         ),
     ),
-    # Schneier on Security — block archives older than 2021
+    # Schneier on Security — block archives older than 2023 (aligned with MIN_ARTICLE_DATE)
     "schneier.com": SourceRule(
         blocked_article_path_prefixes=(
             "/blog/archives/2005/",
@@ -242,6 +359,8 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/blog/archives/2018/",
             "/blog/archives/2019/",
             "/blog/archives/2020/",
+            "/blog/archives/2021/",
+            "/blog/archives/2022/",
         ),
     ),
 }
