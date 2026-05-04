@@ -842,6 +842,24 @@ async function purgeDiscards() {
     }
 }
 
+async function dbInit() {
+    if (!confirm("Initialize the database?\n\nThis creates all required tables if they don't exist. Safe to run on an existing database — no data will be lost.")) return;
+    const btn = document.getElementById("dbInitBtn");
+    btn.disabled = true;
+    btn.textContent = "Initializing…";
+    try {
+        const r = await fetch("/api/db/init", { method: "POST" });
+        const d = await r.json();
+        if (!r.ok) { alert(d.detail || "DB init failed."); return; }
+        alert("Database initialized successfully. All tables are ready.");
+    } catch (err) {
+        alert("Network error: " + err.message);
+    } finally {
+        btn.disabled = false;
+        btn.textContent = "▶ Init DB";
+    }
+}
+
 function updateOpsUI(status) {
     const badge = document.getElementById("opsStatusBadge");
     const timing = document.getElementById("opsTiming");

@@ -124,41 +124,57 @@
         <button class="btn btn-stop" id="opsStopBtn" onclick="opsStop()" disabled style="margin-left:auto">&#9632; Stop</button>
       </div>
 
-      <div class="ops-stages">
+      <div class="ops-body">
 
-        <div class="ops-stage-card" id="opsCard-ingest">
-          <div class="ops-stage-title">Ingest Sources</div>
-          <div class="ops-stage-desc">Fetch RSS/Atom feeds, discover sitemap endpoints via robots.txt, and crawl sitemaps. Adds newly found articles with status <span class="badge badge-discovered">discovered</span>.</div>
-          <button class="btn ops-stage-btn" id="opsBtn-ingest" onclick="opsStart('ingest')">&#9654; Run Ingest</button>
-        </div>
+        <!-- Left: stage cards -->
+        <div class="ops-left">
+          <div class="ops-stages">
 
-        <div class="ops-stage-card" id="opsCard-enrich">
-          <div class="ops-stage-title">Enrich Articles</div>
-          <div class="ops-stage-desc">Fetch full article text, extract threat indicators (CVEs, IPs, hashes), deduplicate, and promote articles to status <span class="badge badge-enriched">enriched</span>.</div>
-          <button class="btn ops-stage-btn" id="opsBtn-enrich" onclick="opsStart('enrich')">&#9654; Run Enrich</button>
-        </div>
+            <div class="ops-stage-card" id="opsCard-ingest">
+              <div class="ops-stage-title">Ingest Sources</div>
+              <div class="ops-stage-desc">Fetch RSS/Atom feeds, discover sitemap endpoints via robots.txt, and crawl sitemaps. Adds newly found articles with status <span class="badge badge-discovered">discovered</span>.</div>
+              <button class="btn ops-stage-btn" id="opsBtn-ingest" onclick="opsStart('ingest')">&#9654; Run Ingest</button>
+            </div>
 
-        <div class="ops-stage-card" id="opsCard-categorize">
-          <div class="ops-stage-title">Categorize</div>
-          <div class="ops-stage-desc">Keyword-match enriched articles to extract countries, sectors, and APT/hacktivist groups. Skips articles already manually reviewed.</div>
-          <button class="btn ops-stage-btn" id="opsBtn-categorize" onclick="opsStart('categorize')">&#9654; Run Categorize</button>
-        </div>
+            <div class="ops-stage-card" id="opsCard-enrich">
+              <div class="ops-stage-title">Enrich Articles</div>
+              <div class="ops-stage-desc">Fetch full article text, extract threat indicators (CVEs, IPs, hashes), deduplicate, and promote articles to status <span class="badge badge-enriched">enriched</span>.</div>
+              <button class="btn ops-stage-btn" id="opsBtn-enrich" onclick="opsStart('enrich')">&#9654; Run Enrich</button>
+            </div>
 
-        <div class="ops-stage-card" id="opsCard-all">
-          <div class="ops-stage-title">Maintenance</div>
-          <div class="ops-stage-desc">Permanently deletes all <span class="badge badge-filtered">filtered</span>, <span class="badge badge-error">error</span>, and <span class="badge badge-outdated">outdated</span> articles from the database.</div>
-          <button class="btn btn-purge ops-stage-btn" id="purgeDiscardsBtn" onclick="purgeDiscards()">&#128465; Remove Junk</button>
-        </div>
+            <div class="ops-stage-card" id="opsCard-categorize">
+              <div class="ops-stage-title">Categorize</div>
+              <div class="ops-stage-desc">Keyword-match enriched articles to extract countries, sectors, and APT/hacktivist groups. Skips articles already manually reviewed.</div>
+              <button class="btn ops-stage-btn" id="opsBtn-categorize" onclick="opsStart('categorize')">&#9654; Run Categorize</button>
+            </div>
 
-      </div><!-- /.ops-stages -->
+            <div class="ops-stage-card" id="opsCard-all">
+              <div class="ops-stage-title">Maintenance</div>
+              <div class="ops-stage-desc">Permanently deletes all <span class="badge badge-filtered">filtered</span>, <span class="badge badge-error">error</span>, and <span class="badge badge-outdated">outdated</span> articles from the database.</div>
+              <button class="btn btn-purge ops-stage-btn" id="purgeDiscardsBtn" onclick="purgeDiscards()">&#128465; Remove Junk</button>
+            </div>
 
-      <div class="pipeline-log-header">
-        <span class="pipeline-log-title">Live Log</span>
-        <button class="btn btn-ghost btn-xs" onclick="clearOpsLog()">Clear</button>
-      </div>
-      <div class="pipeline-log" id="opsLog">
-        <div class="log-placeholder">Launch a stage to see live output.</div>
-      </div>
+            <div class="ops-stage-card" id="opsCard-dbinit">
+              <div class="ops-stage-title">Initialize Database</div>
+              <div class="ops-stage-desc">Creates all required tables if they do not exist. Safe to run on an existing database — does not drop or modify existing data. Run this once on a fresh deployment before using the pipeline.</div>
+              <button class="btn btn-ghost ops-stage-btn" id="dbInitBtn" onclick="dbInit()">&#9654; Init DB</button>
+            </div>
+
+          </div><!-- /.ops-stages -->
+        </div><!-- /.ops-left -->
+
+        <!-- Right: live log -->
+        <div class="ops-right">
+          <div class="pipeline-log-header">
+            <span class="pipeline-log-title">Live Log</span>
+            <button class="btn btn-ghost btn-xs" onclick="clearOpsLog()">Clear</button>
+          </div>
+          <div class="pipeline-log" id="opsLog">
+            <div class="log-placeholder">Launch a stage to see live output.</div>
+          </div>
+        </div><!-- /.ops-right -->
+
+      </div><!-- /.ops-body -->
 
     </div>
   </div>

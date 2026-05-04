@@ -703,6 +703,19 @@ def get_dashboard():
     }
 
 
+@app.post("/api/db/init")
+def db_init():
+    """Create all database tables (idempotent — safe to run on an existing DB)."""
+    try:
+        with _get_conn() as conn:
+            from ..db import init_db
+            init_db(conn)
+    except Exception as exc:
+        logger.error("DB init error: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc))
+    return {"ok": True}
+
+
 @app.get("/api/stats")
 def get_stats():
     """Return article counts per status."""

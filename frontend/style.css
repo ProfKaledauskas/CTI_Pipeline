@@ -684,6 +684,7 @@
         font-size: 0.88rem;
         line-height: 1.6;
         min-height: 0;
+        word-break: break-all;
     }
 
     .log-placeholder {
@@ -1179,9 +1180,33 @@
         padding: 20px 24px;
         display: flex;
         flex-direction: column;
-        gap: 16px;
+        gap: 12px;
         height: calc(100vh - 132px);
         box-sizing: border-box;
+    }
+
+    .ops-body {
+        display: grid;
+        grid-template-columns: 300px 1fr;
+        gap: 16px;
+        flex: 1;
+        min-height: 0;
+    }
+
+    .ops-left {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        overflow-y: auto;
+        min-height: 0;
+        padding-right: 4px;
+    }
+
+    .ops-right {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        min-height: 0;
     }
 
     .ops-status-bar {
@@ -1196,16 +1221,13 @@
 
     .ops-stages {
         display: grid;
-        grid-template-columns: repeat(4, 1fr);
+        grid-template-columns: repeat(1, 1fr);
         gap: 14px;
     }
 
-    @media (max-width: 900px) {
-        .ops-stages { grid-template-columns: repeat(2, 1fr); }
-    }
-
-    @media (max-width: 540px) {
+    @media (max-width: 700px) {
         .ops-stages { grid-template-columns: 1fr; }
+        .ops-body   { grid-template-columns: 1fr; }
     }
 
     .ops-stage-card {

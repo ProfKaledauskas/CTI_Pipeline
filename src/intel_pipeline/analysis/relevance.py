@@ -178,6 +178,17 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/subscribe",
         ),
     ),
+    # Dark Reading — block non-article sitemap types not caught by global keywords
+    "darkreading.com": SourceRule(
+        blocked_sitemap_keywords=(
+            "document-archive",
+            "generic-content",
+            "multi-section-article",
+            "news-archive",
+            "googlenews",
+            "event-archive-index"
+        ),
+    ),
     # BleepingComputer — domain-specific noise paths (common paths handled globally)
     "bleepingcomputer.com": SourceRule(
         blocked_sitemap_keywords=(
@@ -365,6 +376,25 @@ SOURCE_RULES: dict[str, SourceRule] = {
     ),
 }
 
+GLOBAL_BLOCKED_SITEMAP_KEYWORDS: frozenset[str] = frozenset({
+    # Media types — never contain text articles
+    "video", "podcast", "slideshow", "audio", "gallery", "image", "picture",
+    # Author/contributor index pages
+    "author", "contributor",
+    # Non-editorial content
+    "press-release", "pressrelease",
+    "advertis", "sponsor", "partner",
+    # Paid / branded content hubs
+    "/plus/", "-plj-",
+    # Static assets / downloads
+    "download", "label-sitemap",
+    # Infographic / data viz pages
+    "graphic",
+    # Topic/tag index pages (distinct from article sitemaps)
+    "topic-sitemap",
+})
+
+
 def _normalize_domain(domain: str | None) -> str:
     if not domain:
         return ""
@@ -401,6 +431,9 @@ def sitemap_filter_reason(
 ) -> str | None:
     rule = _get_rule(source_domain)
     candidate = sitemap_url.lower()
+
+    if _contains_any(candidate, GLOBAL_BLOCKED_SITEMAP_KEYWORDS):
+        return "blocked sitemap keyword (global)"
 
     if (
         rule.blocked_sitemap_keywords
