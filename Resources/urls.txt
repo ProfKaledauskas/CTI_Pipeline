@@ -39,6 +39,8 @@ https://www.mandiant.com/
 https://strikeready.com/news/
 https://www.trustwave.com/en-us/
 https://easydmarc.com/
+https://www.congress.gov/crs-products
+
 
 [ERROR / MANUAL CHECK NEEDED]
 https://www.darkreading.com/ | 403 Forbidden

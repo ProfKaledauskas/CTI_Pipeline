@@ -128,6 +128,15 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/newsletters/",
         ),
     ),
+    # CyberScoop — block people index, sponsored/special hubs, and show pages
+    "cyberscoop.com": SourceRule(
+        blocked_article_path_prefixes=(
+            "/people/",
+            "/special/",
+            "/show/",
+            "/specials",
+        ),
+    ),
     # Gizmodo — mixed tech/pop-culture; block non-security sections by path
     "gizmodo.com": SourceRule(
         blocked_article_path_prefixes=(
@@ -189,7 +198,7 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "event-archive-index"
         ),
     ),
-    # BleepingComputer — domain-specific noise paths (common paths handled globally)
+    # BleepingComputer — block product/deal noise; keep security news sections only
     "bleepingcomputer.com": SourceRule(
         blocked_sitemap_keywords=(
             "forums",
@@ -213,6 +222,20 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/rss/feeds/",
             "/sitemap",
             "/microsoft-windows-10-themes/",
+            # Commercial/product noise
+            "/offer/",
+            "/vpn/",
+            "/sysadmin/",
+            # Non-security news sections
+            "/news/gaming/",
+            "/news/hardware/",
+            "/news/software/",
+            "/news/apple/",
+            "/news/google/",
+            "/news/linux/",
+            "/news/mobile/",
+            "/news/business/",
+            "/news/artificial-intelligence/",
         ),
     ),
     # PaloAlto — domain-specific irrelevant sections
@@ -244,12 +267,8 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "sitemap",
         ),
     ),
-    # CNN — feed produces almost no useful content; only keep technology and cybersecurity paths
+    # CNN — large general news site; block all non-geopolitical/cyber sections
     "cnn.com": SourceRule(
-        allowed_article_path_prefixes=(
-            "/2026/",
-            "/2025/",
-        ),
         blocked_article_path_prefixes=(
             "/entertainment/",
             "/sport/",
@@ -258,9 +277,14 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/health/",
             "/food/",
             "/weather/",
+            "/business/markets/",
+            "/business/economy/",
+            "/opinions/",
+            "/videos/",
         ),
         required_text_keywords=(
             "cyber", "hack", "security", "malware", "breach", "vulnerability",
+            "espionage", "ransomware", "data leak", "phishing", "surveillance",
         ),
     ),
     # Politico — all articles are /news/ paths with no cyber-specific subdirectory;
@@ -272,16 +296,37 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/magazine/",
         ),
     ),
+    # CISA — keep advisories, alerts, bulletins, analysis reports, directives; drop careers/events/training
+    "cisa.gov": SourceRule(
+        allowed_article_path_prefixes=(
+            "/news-events/ics-advisories/",
+            "/news-events/ics-medical-advisories/",
+            "/news-events/alerts/",
+            "/news-events/bulletins/",
+            "/news-events/cybersecurity-advisories/",
+            "/news-events/analysis-reports/",
+            "/news-events/directives/",
+            "/news-events/news/",
+        ),
+    ),
     # FBI — only the cyber division is relevant
     "fbi.gov": SourceRule(
         allowed_article_path_prefixes=(
             "/investigate/cyber",
         ),
     ),
-    # CSIS — only analysis reports are relevant
+    # CSIS — only analysis reports are relevant; filter to cyber/tech/geopolitical intel topics
     "csis.org": SourceRule(
         allowed_article_path_prefixes=(
             "/analysis/",
+        ),
+        required_text_keywords=(
+            "cyber", "hack", "ransomware", "malware", "espionage", "surveillance",
+            "intelligence", "disinformation", "information operation", "influence operation",
+            "critical infrastructure", "military", "defense", "missile", "nuclear",
+            "sanction", "export control", "supply chain", "semiconductor", "technology",
+            "drone", "satellite", "space", "election", "warfare", "geopolit",
+            "china", "russia", "north korea", "iran", "dprk",
         ),
     ),
     # Securelist — block account/navigation pages and yearly index hubs
@@ -351,7 +396,16 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/world/middle-east/",
         ),
     ),
-    # Schneier on Security — block archives older than 2023 (aligned with MIN_ARTICLE_DATE)
+    # Cyber Security News — block web-stories and internal template pages; articles are at root slugs
+    "cybersecuritynews.com": SourceRule(
+        blocked_article_path_prefixes=(
+            "/web-stories/",
+            "/tdb_templates/",
+        ),
+    ),
+    # Schneier on Security — block index/archive pages; articles live under /blog/archives/YYYY/MM/
+    # The sitemap lastmod date gate (MIN_ARTICLE_DATE) handles year filtering at crawl time,
+    # so we only need to block the top-level archive index pages here.
     "schneier.com": SourceRule(
         blocked_article_path_prefixes=(
             "/blog/archives/2005/",

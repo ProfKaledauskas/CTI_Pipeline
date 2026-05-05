@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import logging
 
 MIN_ARTICLE_DATE = datetime(2023, 1, 1, tzinfo=timezone.utc)
+_TERMINAL_STATUSES = frozenset({"enriched", "filtered", "outdated"})
 
 from .articles import extract_article
 from .feeds import parse_feed
@@ -206,12 +207,23 @@ def ingest_feeds(conn, http_client: HttpClient, stop_event=None, source_id: int 
                     skipped_irrelevant += 1
                     logger.debug("Skipping old feed item: %s (%s)", item.url, item.published_at.date())
                     continue
+                # Early cyber gate on title+summary for non-exempt sources.
+                # Avoids storing general-news articles that will only be filtered later.
+                # Only applied when both title and summary are present — sparse text risks false negatives.
+                if item.title and item.summary:
+                    if not is_cyber_relevant(f"{item.title} {item.summary}", source_domain):
+                        skipped_irrelevant += 1
+                        logger.debug("Early cyber gate drop: %s", item.url)
+                        continue
                 candidate_items.append(item)
 
             existing_map = get_articles_by_urls_batch(conn, [i.url for i in candidate_items])
 
             for item in candidate_items:
                 existing = existing_map.get(item.url)
+                if existing and existing["status"] in _TERMINAL_STATUSES:
+                    skipped_irrelevant += 1
+                    continue
                 discovered_via_json = _merge_json_list(
                     existing["discovered_via_json"] if existing else None, "feed",
                 )
@@ -300,6 +312,9 @@ def ingest_sitemaps(conn, http_client: HttpClient, robots: RobotsCache, stop_eve
                 endpoint["url"],
                 MAX_SITEMAP_URLS_PER_SOURCE,
                 MAX_PLAINTEXT_URLS_PER_SITEMAP,
+                min_date=MIN_ARTICLE_DATE,
+                sitemap_filter_fn=sitemap_filter_reason,
+                source_domain=domain_from_url(endpoint["url"]),
             )
 
             saved = 0
@@ -321,6 +336,9 @@ def ingest_sitemaps(conn, http_client: HttpClient, robots: RobotsCache, stop_eve
             ep_source_id = endpoint["source_id"]
             for item in items:
                 if not is_probably_content_url(item.url):
+                    continue
+                if item.lastmod_at and item.lastmod_at < MIN_ARTICLE_DATE:
+                    skipped_irrelevant += 1
                     continue
                 if not robots.is_allowed(item.url):
                     logger.debug("robots.txt disallows sitemap article: %s", item.url)
@@ -348,6 +366,9 @@ def ingest_sitemaps(conn, http_client: HttpClient, robots: RobotsCache, stop_eve
 
             for item in candidate_items:
                 existing = existing_map.get(item.url)
+                if existing and existing["status"] in _TERMINAL_STATUSES:
+                    skipped_irrelevant += 1
+                    continue
                 discovered_via_json = _merge_json_list(
                     existing["discovered_via_json"] if existing else None, "sitemap",
                 )

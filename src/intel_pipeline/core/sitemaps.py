@@ -142,7 +142,17 @@ def iter_sitemap_urls(
     sitemap_url: str,
     max_urls: int,
     max_plaintext_urls_per_sitemap: int = 300,
+    min_date: datetime | None = None,
+    sitemap_filter_fn=None,
+    source_domain: str | None = None,
 ) -> list[SitemapItem]:
+    """Crawl a sitemap (index or urlset) and return article URL items.
+
+    min_date: skip child sitemaps whose <lastmod> is older than this date.
+              Sitemaps with no <lastmod> are always fetched (fail open).
+    sitemap_filter_fn: optional callable(url, domain) -> reason|None applied
+                       to recursively discovered child sitemaps.
+    """
     results: list[SitemapItem] = []
     pending: list[str] = [normalize_url(sitemap_url)]
     seen_sitemaps: set[str] = set()
@@ -219,12 +229,29 @@ def iter_sitemap_urls(
                 if not loc:
                     continue
                 nested = normalize_url(urljoin(current, loc))
-                if (
-                    nested
-                    and domain_from_url(nested) == allowed_domain
-                    and nested not in seen_sitemaps
-                ):
-                    pending.append(nested)
+                if not nested or domain_from_url(nested) != allowed_domain:
+                    continue
+                if nested in seen_sitemaps:
+                    continue
+
+                # Skip child sitemaps older than min_date when lastmod is present
+                if min_date is not None:
+                    lastmod = _parse_datetime(_child_text(node, "lastmod"))
+                    if lastmod is not None and lastmod < min_date:
+                        logger.debug(
+                            "Skipping stale child sitemap %s (lastmod=%s < min_date=%s)",
+                            nested, lastmod.date(), min_date.date(),
+                        )
+                        continue
+
+                # Apply domain-specific sitemap filter on recursively found children
+                if sitemap_filter_fn is not None:
+                    reason = sitemap_filter_fn(nested, source_domain)
+                    if reason:
+                        logger.debug("Skipping child sitemap %s: %s", nested, reason)
+                        continue
+
+                pending.append(nested)
 
         elif root_name == "urlset":
             for node in root:
@@ -237,6 +264,11 @@ def iter_sitemap_urls(
                 if not normalized or domain_from_url(normalized) != allowed_domain:
                     continue
                 lastmod_at = _parse_datetime(_child_text(node, "lastmod"))
+
+                # Skip articles whose lastmod is before min_date
+                if min_date is not None and lastmod_at is not None and lastmod_at < min_date:
+                    continue
+
                 results.append(SitemapItem(url=normalized, lastmod_at=lastmod_at))
                 if not unlimited and len(results) >= max_urls:
                     break

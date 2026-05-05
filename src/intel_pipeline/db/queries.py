@@ -437,7 +437,7 @@ def get_articles_by_urls_batch(conn: psycopg.Connection, urls: list[str]) -> dic
         return {}
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT id, url, discovered_via_json, discovery_sources_json FROM articles WHERE url = ANY(%s)",
+            "SELECT id, url, status, discovered_via_json, discovery_sources_json FROM articles WHERE url = ANY(%s)",
             (urls,),
         )
         rows = cur.fetchall()
