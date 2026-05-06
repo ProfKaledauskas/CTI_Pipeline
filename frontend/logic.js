@@ -430,130 +430,8 @@ function switchTab(tab) {
     document.getElementById(`tab-${tab}`).classList.add("active");
     document.getElementById(`view-${tab}`).classList.remove("hidden");
     if (tab === "sources") loadSourcesView();
-    if (tab === "pipeline") initPipelineTab();
     if (tab === "ops") initOpsTab();
     if (tab === "dashboard") loadDashboard();
-}
-
-// ── Pipeline ──────────────────────────────────────────────────────────────
-let _pipelinePollTimer = null;
-let _pipelineLogIndex = 0;
-
-function initPipelineTab() {
-    pollPipelineStatus();
-}
-
-async function pipelineStart() {
-    try {
-        const r = await fetch("/api/pipeline/start", { method: "POST" });
-        const d = await r.json();
-        if (!r.ok) { alert(d.detail || "Cannot start pipeline."); return; }
-        _pipelineLogIndex = 0;
-        document.getElementById("pipelineLog").innerHTML = "";
-        schedulePipelinePoll();
-        updatePipelineUI({ status: "running" });
-    } catch (err) { alert("Network error: " + err.message); }
-}
-
-async function pipelineStop() {
-    try {
-        const r = await fetch("/api/pipeline/stop", { method: "POST" });
-        const d = await r.json();
-        if (!r.ok) { alert(d.detail || "Cannot stop pipeline."); return; }
-        updatePipelineUI({ status: "stopping" });
-    } catch (err) { alert("Network error: " + err.message); }
-}
-
-async function pollPipelineStatus() {
-    try {
-        const [sr, lr] = await Promise.all([
-            fetch("/api/pipeline/status"),
-            fetch(`/api/pipeline/logs?since=${_pipelineLogIndex}`),
-        ]);
-        const status = await sr.json();
-        const logData = await lr.json();
-
-        appendPipelineLogs(logData.logs);
-        _pipelineLogIndex = logData.total;
-
-        updatePipelineUI(status);
-
-        if (status.status === "running" || status.status === "stopping") {
-            schedulePipelinePoll();
-        } else {
-            clearPipelinePollTimer();
-            loadStats();
-        }
-    } catch { schedulePipelinePoll(); }
-}
-
-function schedulePipelinePoll() {
-    clearPipelinePollTimer();
-    _pipelinePollTimer = setTimeout(pollPipelineStatus, 2000);
-}
-
-function clearPipelinePollTimer() {
-    if (_pipelinePollTimer) { clearTimeout(_pipelinePollTimer); _pipelinePollTimer = null; }
-}
-
-function appendPipelineLogs(lines) {
-    if (!lines.length) return;
-    const box = document.getElementById("pipelineLog");
-    const placeholder = box.querySelector(".log-placeholder");
-    if (placeholder) placeholder.remove();
-
-    const atBottom = box.scrollHeight - box.scrollTop <= box.clientHeight + 40;
-    for (const entry of lines) {
-        const div = document.createElement("div");
-        div.className = "log-line log-" + entry.level.toLowerCase();
-        const ts = new Date(entry.ts).toLocaleTimeString("en-GB", { hour12: false });
-        div.textContent = `[${ts}] ${entry.msg}`;
-        box.appendChild(div);
-    }
-    if (atBottom) box.scrollTop = box.scrollHeight;
-}
-
-function clearPipelineLog() {
-    _pipelineLogIndex = 0;
-    document.getElementById("pipelineLog").innerHTML =
-        `<div class="log-placeholder">Log cleared.</div>`;
-}
-
-function updatePipelineUI(status) {
-    const badge = document.getElementById("pipelineStatusBadge");
-    const timing = document.getElementById("pipelineTiming");
-    const startBtn = document.getElementById("pipelineStartBtn");
-    const stopBtn = document.getElementById("pipelineStopBtn");
-
-    const s = status.status;
-    badge.textContent = s;
-    badge.className = `pipeline-badge badge-${s}`;
-
-    const running = s === "running" || s === "stopping";
-    startBtn.disabled = running;
-    stopBtn.disabled = !running || s === "stopping";
-
-    if (status.started_at) {
-        const start = new Date(status.started_at).toLocaleTimeString("en-GB", { hour12: false });
-        if (status.finished_at) {
-            const end = new Date(status.finished_at).toLocaleTimeString("en-GB", { hour12: false });
-            const secs = Math.round((new Date(status.finished_at) - new Date(status.started_at)) / 1000);
-            timing.textContent = `${start} → ${end} (${secs}s)`;
-        } else {
-            timing.textContent = `Started ${start}`;
-        }
-    } else {
-        timing.textContent = "";
-    }
-
-    if (status.error) {
-        const box = document.getElementById("pipelineLog");
-        const div = document.createElement("div");
-        div.className = "log-line log-error";
-        div.textContent = `[ERROR] ${status.error}`;
-        box.appendChild(div);
-        box.scrollTop = box.scrollHeight;
-    }
 }
 
 // ── Sources view ──────────────────────────────────────────────────────────
@@ -637,6 +515,8 @@ async function scrapeSource(id, name) {
         const r = await fetch(`/api/pipeline/start?source_id=${id}&force=true`, { method: "POST" });
         const d = await r.json();
         if (!r.ok) { alert(d.detail || "Cannot start scrape."); return; }
+        _opsLogIndex = 0;
+        _opsAllLogs = [];
         switchTab("ops");
     } catch (err) {
         alert("Network error: " + err.message);
@@ -740,6 +620,8 @@ async function reloadSources() {
 // ── Ops tab ───────────────────────────────────────────────────────────────
 let _opsPollTimer = null;
 let _opsLogIndex = 0;
+let _opsLogFilter = "all";      // all | gather | enrich | categorize | system
+let _opsAllLogs = [];           // full unfiltered buffer for re-filtering
 
 function initOpsTab() {
     pollOpsStatus();
@@ -753,6 +635,7 @@ async function opsStart(stage) {
         const d = await r.json();
         if (!r.ok) { alert(d.detail || "Cannot start pipeline."); return; }
         _opsLogIndex = 0;
+        _opsAllLogs = [];
         document.getElementById("opsLog").innerHTML = "";
         scheduleOpsPoll();
         updateOpsUI({ status: "running" });
@@ -800,6 +683,41 @@ function clearOpsPollTimer() {
     if (_opsPollTimer) { clearTimeout(_opsPollTimer); _opsPollTimer = null; }
 }
 
+function setLogFilter(worker) {
+    _opsLogFilter = worker;
+    document.querySelectorAll(".log-filter-btn").forEach(b => {
+        b.classList.toggle("active", b.dataset.worker === worker);
+    });
+    _redrawOpsLog();
+}
+
+function _redrawOpsLog() {
+    const box = document.getElementById("opsLog");
+    box.innerHTML = "";
+    const lines = _opsLogFilter === "all"
+        ? _opsAllLogs
+        : _opsAllLogs.filter(e => e.worker === _opsLogFilter);
+    if (!lines.length) {
+        box.innerHTML = `<div class="log-placeholder">No ${_opsLogFilter === "all" ? "" : _opsLogFilter + " "}log entries yet.</div>`;
+        return;
+    }
+    for (const entry of lines) {
+        box.appendChild(_makeLogLine(entry));
+    }
+    box.scrollTop = box.scrollHeight;
+}
+
+function _makeLogLine(entry) {
+    const div = document.createElement("div");
+    div.className = `log-line log-${entry.level.toLowerCase()} log-worker-${entry.worker || "system"}`;
+    const ts = new Date(entry.ts).toLocaleTimeString("en-GB", { hour12: false });
+    const workerTag = entry.thread && entry.thread !== "pipeline"
+        ? `[${entry.thread}] `
+        : "";
+    div.textContent = `[${ts}] ${workerTag}${entry.msg}`;
+    return div;
+}
+
 function appendOpsLogs(lines) {
     if (!lines.length) return;
     const box = document.getElementById("opsLog");
@@ -807,18 +725,20 @@ function appendOpsLogs(lines) {
     if (placeholder) placeholder.remove();
 
     const atBottom = box.scrollHeight - box.scrollTop <= box.clientHeight + 40;
+
     for (const entry of lines) {
-        const div = document.createElement("div");
-        div.className = "log-line log-" + entry.level.toLowerCase();
-        const ts = new Date(entry.ts).toLocaleTimeString("en-GB", { hour12: false });
-        div.textContent = `[${ts}] ${entry.msg}`;
-        box.appendChild(div);
+        _opsAllLogs.push(entry);
+        if (_opsLogFilter === "all" || entry.worker === _opsLogFilter) {
+            box.appendChild(_makeLogLine(entry));
+        }
     }
+
     if (atBottom) box.scrollTop = box.scrollHeight;
 }
 
 function clearOpsLog() {
     _opsLogIndex = 0;
+    _opsAllLogs = [];
     document.getElementById("opsLog").innerHTML =
         `<div class="log-placeholder">Log cleared.</div>`;
 }
@@ -838,7 +758,7 @@ async function purgeDiscards() {
         alert("Network error: " + err.message);
     } finally {
         btn.disabled = false;
-        btn.textContent = "🗑 Purge Discards";
+        btn.textContent = "🗑 Remove Junk";
     }
 }
 
@@ -863,17 +783,15 @@ async function dbInit() {
 function updateOpsUI(status) {
     const badge = document.getElementById("opsStatusBadge");
     const timing = document.getElementById("opsTiming");
+    const startBtn = document.getElementById("opsStartBtn");
     const stopBtn = document.getElementById("opsStopBtn");
-    const stageBtns = ["ingest", "enrich", "categorize"].map(s => document.getElementById(`opsBtn-${s}`));
-    const stageCards = ["ingest", "enrich", "categorize"].map(s => document.getElementById(`opsCard-${s}`));
 
     const s = status.status;
     badge.textContent = s;
     badge.className = `pipeline-badge badge-${s}`;
 
     const running = s === "running" || s === "stopping";
-    stageBtns.forEach(b => { if (b) b.disabled = running; });
-    stageCards.forEach(c => { if (c) c.classList.toggle("ops-stage-card--disabled", running); });
+    startBtn.disabled = running;
     stopBtn.disabled = !running || s === "stopping";
 
     if (status.started_at) {
@@ -883,19 +801,20 @@ function updateOpsUI(status) {
             const secs = Math.round((new Date(status.finished_at) - new Date(status.started_at)) / 1000);
             timing.textContent = `${start} → ${end} (${secs}s)`;
         } else {
-            timing.textContent = `Started ${start}`;
+            timing.textContent = `Running since ${start}`;
         }
     } else {
         timing.textContent = "";
     }
 
     if (status.error) {
+        const entry = { ts: new Date().toISOString(), level: "ERROR", worker: "system", thread: "pipeline", msg: status.error };
+        _opsAllLogs.push(entry);
         const box = document.getElementById("opsLog");
-        const div = document.createElement("div");
-        div.className = "log-line log-error";
-        div.textContent = `[ERROR] ${status.error}`;
-        box.appendChild(div);
-        box.scrollTop = box.scrollHeight;
+        if (_opsLogFilter === "all" || _opsLogFilter === "system") {
+            box.appendChild(_makeLogLine(entry));
+            box.scrollTop = box.scrollHeight;
+        }
     }
 }
 

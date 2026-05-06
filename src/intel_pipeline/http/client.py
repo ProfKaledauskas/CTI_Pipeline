@@ -1,4 +1,5 @@
 import logging
+import threading
 import time
 
 from curl_cffi import requests
@@ -9,6 +10,8 @@ logger = logging.getLogger(__name__)
 
 
 class HttpClient:
+    """Thread-safe HTTP client. Each thread gets its own curl Session."""
+
     def __init__(
         self,
         timeout: int,
@@ -17,10 +20,16 @@ class HttpClient:
     ) -> None:
         self.timeout = timeout
         self.impersonate = impersonate
-        self.session = requests.Session()
+        self._local = threading.local()
         self.rate_limiter = DomainRateLimiter(
             min_seconds_between_requests_per_domain
         )
+
+    @property
+    def session(self) -> requests.Session:
+        if not hasattr(self._local, "session"):
+            self._local.session = requests.Session()
+        return self._local.session
 
     def _get(self, url: str):
         PERMANENT_ERRORS = {404, 410}

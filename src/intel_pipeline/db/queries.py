@@ -450,7 +450,7 @@ def get_pending_articles(
     source_id: int | None = None,
 ) -> list[dict]:
     source_clause = "AND source_id = %s" if source_id is not None else ""
-    limit_clause = "" if limit <= 0 else "LIMIT %s"
+    limit_clause = "LIMIT %s" if limit > 0 else "LIMIT 50"
     query = f"""
     SELECT *
     FROM articles
@@ -466,6 +466,7 @@ def get_pending_articles(
       {source_clause}
     ORDER BY COALESCE(published_at, first_seen_at) DESC NULLS LAST, id DESC
     {limit_clause}
+    FOR UPDATE SKIP LOCKED
     """
 
     params: list = ["HTTP 404%", "HTTP 410%"]
@@ -639,7 +640,7 @@ def get_uncategorized_articles(
     source_id: int | None = None,
 ) -> list[dict]:
     source_clause = "AND source_id = %s" if source_id is not None else ""
-    limit_clause = "" if limit <= 0 else "LIMIT %s"
+    limit_clause = "LIMIT %s" if limit > 0 else "LIMIT 50"
     query = f"""
     SELECT id, title, summary, article_text, canonical_id
     FROM articles
@@ -649,6 +650,7 @@ def get_uncategorized_articles(
       {source_clause}
     ORDER BY COALESCE(published_at, first_seen_at) DESC NULLS LAST
     {limit_clause}
+    FOR UPDATE SKIP LOCKED
     """
     params: list = []
     if source_id is not None:

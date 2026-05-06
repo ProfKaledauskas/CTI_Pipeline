@@ -33,6 +33,17 @@ app = FastAPI(title="Threat Intelligence Pipeline", version="1.0.0")
 # Pipeline manager
 # ---------------------------------------------------------------------------
 
+def _worker_tag(thread_name: str) -> str:
+    """Map a thread name to a worker category for log filtering."""
+    if thread_name.startswith("enrich"):
+        return "enrich"
+    if thread_name.startswith("categorize"):
+        return "categorize"
+    if thread_name == "gather":
+        return "gather"
+    return "system"
+
+
 class _WebLogHandler(logging.Handler):
     """Captures log records into a fixed-size ring buffer for the UI."""
     def __init__(self, buf: deque):
@@ -40,9 +51,12 @@ class _WebLogHandler(logging.Handler):
         self._buf = buf
 
     def emit(self, record: logging.LogRecord):
+        thread_name = threading.current_thread().name
         self._buf.append({
             "ts": datetime.fromtimestamp(record.created, tz=timezone.utc).isoformat(),
             "level": record.levelname,
+            "worker": _worker_tag(thread_name),
+            "thread": thread_name,
             "msg": self.format(record),
         })
 
@@ -71,7 +85,7 @@ class PipelineManager:
             from ..core.pipeline import run_pipeline
             run_pipeline(stop_event=stop_event, source_id=source_id, force=force, stage=stage)
             with self._lock:
-                self._status = "idle" if stop_event.is_set() else "done"
+                self._status = "idle"
         except Exception as exc:
             with self._lock:
                 self._status = "error"
@@ -730,12 +744,15 @@ def get_stats():
             COUNT(*) FILTER (WHERE categories_json iS NOT NULL) AS labeled
         FROM articles
     """
+    _empty = {"total": 0, "enriched": 0, "discovered": 0, "error": 0, "filtered": 0, "outdated": 0, "labeled": 0}
     try:
         with _get_conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(sql)
                 row = cur.fetchone()
     except Exception as exc:
+        if "does not exist" in str(exc):
+            return _empty
         logger.error("DB error fetching stats: %s", exc)
         raise HTTPException(status_code=500, detail="Database error")
 

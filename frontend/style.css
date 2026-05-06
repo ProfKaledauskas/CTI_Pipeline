@@ -658,12 +658,6 @@
         font-size: 0.74rem;
     }
 
-    .pipeline-log-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-    }
-
     .pipeline-log-title {
         font-family: 'Nimbus Mono PS', 'Courier New', monospace;
         font-size: 0.72rem;
@@ -1307,3 +1301,146 @@
         background: var(--red);
         color: #fff;
     }
+
+    /* ── Ops redesign — control bar ──────────────────────────────── */
+    .ops-control-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 10px 16px;
+        flex-wrap: wrap;
+    }
+
+    .ops-control-left {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+    }
+
+    .btn-start {
+        background: transparent;
+        border: 1px solid var(--green);
+        color: var(--green);
+        font-family: 'Nimbus Mono PS', 'Courier New', monospace;
+    }
+
+    .btn-start:hover:not(:disabled) {
+        background: var(--green);
+        color: #000;
+        opacity: 1;
+    }
+
+    .ops-worker-counts {
+        font-family: 'Nimbus Mono PS', 'Courier New', monospace;
+        font-size: 0.72rem;
+        color: var(--muted);
+        display: flex;
+        gap: 12px;
+    }
+
+    /* ── Pipeline flow diagram ───────────────────────────────────── */
+    .ops-stage-card--info {
+        border-color: #1c2e40;
+        background: #0d1520;
+    }
+
+    .ops-flow {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+    }
+
+    .ops-flow-stage {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 3px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 10px 14px;
+        min-width: 80px;
+    }
+
+    .ops-flow-gather  { border-color: #2563eb66; }
+    .ops-flow-enrich  { border-color: #16a34a66; }
+    .ops-flow-categorize { border-color: #9333ea66; }
+
+    .ops-flow-icon {
+        font-size: 1.2rem;
+        line-height: 1;
+    }
+
+    .ops-flow-name {
+        font-family: 'Nimbus Mono PS', 'Courier New', monospace;
+        font-size: 0.72rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--text);
+    }
+
+    .ops-flow-detail {
+        font-size: 0.68rem;
+        color: var(--muted);
+        white-space: nowrap;
+    }
+
+    .ops-flow-arrow {
+        font-size: 1.1rem;
+        color: var(--muted);
+        flex-shrink: 0;
+    }
+
+    /* ── Log filter tabs ─────────────────────────────────────────── */
+    .pipeline-log-header {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+    }
+
+    .log-filter-tabs {
+        display: flex;
+        gap: 2px;
+        flex: 1;
+    }
+
+    .log-filter-btn {
+        font-family: 'Nimbus Mono PS', 'Courier New', monospace;
+        background: transparent;
+        border: 1px solid var(--border);
+        border-radius: 3px;
+        color: var(--muted);
+        padding: 2px 9px;
+        font-size: 0.68rem;
+        font-weight: 600;
+        cursor: pointer;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        transition: color 0.1s, border-color 0.1s, background 0.1s;
+    }
+
+    .log-filter-btn:hover { color: var(--text); border-color: var(--text); }
+
+    .log-filter-btn.active                                { color: var(--accent2); border-color: var(--accent2); }
+    .log-filter-btn[data-worker="gather"].active          { color: #60a5fa; border-color: #60a5fa; }
+    .log-filter-btn[data-worker="enrich"].active          { color: var(--green); border-color: var(--green); }
+    .log-filter-btn[data-worker="categorize"].active      { color: #c084fc; border-color: #c084fc; }
+    .log-filter-btn[data-worker="system"].active          { color: var(--muted); border-color: var(--muted); }
+
+    /* per-worker tint on log lines */
+    .log-worker-gather      { color: #93c5fd; }
+    .log-worker-enrich      { color: #86efac; }
+    .log-worker-categorize  { color: #d8b4fe; }
+    .log-worker-system      { color: var(--text); }
+
+    /* level overrides take precedence */
+    .log-line.log-warning   { color: var(--yellow) !important; }
+    .log-line.log-error     { color: var(--red) !important; }

@@ -1,6 +1,11 @@
 from collections import Counter
 from datetime import datetime, timezone
 import logging
+import threading
+import time
+
+from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
 
 MIN_ARTICLE_DATE = datetime(2023, 1, 1, tzinfo=timezone.utc)
 _TERMINAL_STATUSES = frozenset({"enriched", "filtered", "outdated"})
@@ -29,10 +34,9 @@ from ..config import (
 )
 from ..db import (
     find_duplicate_primary,
-    get_article_by_url,
     get_articles_by_urls_batch,
-    get_connection,
     get_counts,
+    get_connection,
     get_pending_articles,
     get_source_by_id,
     init_db,
@@ -67,6 +71,16 @@ from ..utils import (
 
 logger = logging.getLogger(__name__)
 
+# ---------------------------------------------------------------------------
+# Worker counts — tunable via env if needed later
+# ---------------------------------------------------------------------------
+import os
+ENRICH_WORKERS = int(os.getenv("INTEL_ENRICH_WORKERS", "4"))
+CATEGORIZE_WORKERS = int(os.getenv("INTEL_CATEGORIZE_WORKERS", "2"))
+
+# ---------------------------------------------------------------------------
+# Helpers (unchanged from original)
+# ---------------------------------------------------------------------------
 
 def _is_same_source_domain(url: str, source_domain: str | None) -> bool:
     if not source_domain:
@@ -119,6 +133,10 @@ def _choose_feed_source_url(endpoint_url: str, parsed) -> str:
 
     return base_url_from_url(endpoint_url)
 
+
+# ---------------------------------------------------------------------------
+# Ingest helpers
+# ---------------------------------------------------------------------------
 
 def register_feed_endpoints(conn) -> None:
     if not FEED_FILE.exists():
@@ -187,7 +205,6 @@ def ingest_feeds(conn, http_client: HttpClient, stop_event=None, source_id: int 
             saved = 0
             skipped_irrelevant = 0
 
-            # Pre-filter items before batch DB lookup
             candidate_items = []
             for item in parsed.items:
                 if not _is_same_source_domain(item.url, source_domain):
@@ -207,9 +224,6 @@ def ingest_feeds(conn, http_client: HttpClient, stop_event=None, source_id: int 
                     skipped_irrelevant += 1
                     logger.debug("Skipping old feed item: %s (%s)", item.url, item.published_at.date())
                     continue
-                # Early cyber gate on title+summary for non-exempt sources.
-                # Avoids storing general-news articles that will only be filtered later.
-                # Only applied when both title and summary are present — sparse text risks false negatives.
                 if item.title and item.summary:
                     if not is_cyber_relevant(f"{item.title} {item.summary}", source_domain):
                         skipped_irrelevant += 1
@@ -331,7 +345,6 @@ def ingest_sitemaps(conn, http_client: HttpClient, robots: RobotsCache, stop_eve
                 else domain_from_url(endpoint["url"])
             )
 
-            # Pre-filter before batch DB lookup
             candidate_items = []
             ep_source_id = endpoint["source_id"]
             for item in items:
@@ -350,7 +363,6 @@ def ingest_sitemaps(conn, http_client: HttpClient, robots: RobotsCache, stop_eve
                     continue
                 candidate_items.append(item)
 
-            # Resolve source_id once if needed (happens when endpoint has no source yet)
             if ep_source_id is None and candidate_items:
                 source = _ensure_source(conn, candidate_items[0].url)
                 ep_source_id = source["id"]
@@ -400,22 +412,31 @@ def ingest_sitemaps(conn, http_client: HttpClient, robots: RobotsCache, stop_eve
             logger.exception("Sitemap failed: %s", endpoint["url"])
 
 
-def enrich_pending_articles(conn, http_client: HttpClient, robots: RobotsCache, stop_event=None, source_id: int | None = None) -> None:
-    pending_articles = get_pending_articles(conn, ENRICH_LIMIT_PER_RUN, source_id=source_id)
-    logger.info("Pending articles for enrichment: %s", len(pending_articles))
+# ---------------------------------------------------------------------------
+# Enrich worker — runs one batch per call, called repeatedly by the pool
+# ---------------------------------------------------------------------------
+
+def _enrich_batch(pool, http_client: HttpClient, robots: RobotsCache, stop_event, source_id) -> int:
+    """Grab a locked batch of articles, enrich them, return count processed."""
+    with pool.connection() as conn:
+        articles = get_pending_articles(conn, ENRICH_LIMIT_PER_RUN, source_id=source_id)
+
+    if not articles:
+        return 0
 
     source_domain_cache: dict[int, str] = {}
+    processed = 0
 
-    for article in pending_articles:
+    for article in articles:
         if stop_event and stop_event.is_set():
-            logger.info("Stop requested — aborting enrichment")
-            return
-        source_domain = domain_from_url(article["url"])
+            break
 
+        source_domain = domain_from_url(article["url"])
         if article["source_id"] is not None:
             cached = source_domain_cache.get(article["source_id"])
             if cached is None:
-                source = get_source_by_id(conn, article["source_id"])
+                with pool.connection() as conn:
+                    source = get_source_by_id(conn, article["source_id"])
                 if source:
                     cached = source["domain"]
                     source_domain_cache[article["source_id"]] = cached
@@ -426,28 +447,29 @@ def enrich_pending_articles(conn, http_client: HttpClient, robots: RobotsCache, 
             article["url"], article["title"], article["summary"], source_domain,
         )
         if filter_reason:
-            mark_article_filtered(
-                conn,
-                article_id=article["id"],
-                reason=filter_reason,
-                title=article.get("title"),
-                published_at=article.get("published_at"),
-            )
-            logger.info(
-                "Filtered article id=%s | url=%s | reason=%s",
-                article["id"], article["url"], filter_reason,
-            )
+            with pool.connection() as conn:
+                mark_article_filtered(
+                    conn,
+                    article_id=article["id"],
+                    reason=filter_reason,
+                    title=article.get("title"),
+                    published_at=article.get("published_at"),
+                )
+            logger.info("Filtered id=%s reason=%s", article["id"], filter_reason)
+            processed += 1
             continue
 
         if not robots.is_allowed(article["url"]):
-            mark_article_filtered(
-                conn,
-                article_id=article["id"],
-                reason="robots.txt disallow",
-                title=article.get("title"),
-                published_at=article.get("published_at"),
-            )
+            with pool.connection() as conn:
+                mark_article_filtered(
+                    conn,
+                    article_id=article["id"],
+                    reason="robots.txt disallow",
+                    title=article.get("title"),
+                    published_at=article.get("published_at"),
+                )
             logger.info("robots.txt disallows enrichment: %s", article["url"])
+            processed += 1
             continue
 
         logger.info("Enriching: %s", article["url"])
@@ -466,85 +488,186 @@ def enrich_pending_articles(conn, http_client: HttpClient, robots: RobotsCache, 
             indicators = extract_indicators(text)
             content_hash = sha256_text(text)
 
-            primary = find_duplicate_primary(conn, content_hash, article["id"])
+            with pool.connection() as conn:
+                primary = find_duplicate_primary(conn, content_hash, article["id"])
             if primary:
-                mark_article_duplicate(conn, article_id=article["id"], canonical_id=primary["id"])
+                with pool.connection() as conn:
+                    mark_article_duplicate(conn, article_id=article["id"], canonical_id=primary["id"])
                 logger.info(
-                    "Duplicate article id=%s -> primary id=%s url=%s",
-                    article["id"], primary["id"], primary["url"],
+                    "Duplicate id=%s -> primary id=%s", article["id"], primary["id"],
                 )
+                processed += 1
                 continue
 
             resolved_date = extracted.published_at or article["published_at"]
             if resolved_date and resolved_date < MIN_ARTICLE_DATE:
-                mark_article_outdated(conn, article_id=article["id"], title=extracted.title or article.get("title"), published_at=resolved_date)
-                logger.info("Skipping pre-2023 article id=%s date=%s", article["id"], resolved_date.date())
+                with pool.connection() as conn:
+                    mark_article_outdated(
+                        conn,
+                        article_id=article["id"],
+                        title=extracted.title or article.get("title"),
+                        published_at=resolved_date,
+                    )
+                logger.info("Outdated id=%s date=%s", article["id"], resolved_date.date())
+                processed += 1
                 continue
 
             if not is_cyber_relevant(text, source_domain):
-                mark_article_filtered(
-                    conn,
-                    article_id=article["id"],
-                    reason="no cyber relevance",
-                    title=extracted.title or article.get("title"),
-                    published_at=resolved_date,
-                )
-                logger.info(
-                    "Filtered (no cyber relevance) id=%s | url=%s",
-                    article["id"], article["url"],
-                )
+                with pool.connection() as conn:
+                    mark_article_filtered(
+                        conn,
+                        article_id=article["id"],
+                        reason="no cyber relevance",
+                        title=extracted.title or article.get("title"),
+                        published_at=resolved_date,
+                    )
+                logger.info("No cyber relevance id=%s", article["id"])
+                processed += 1
                 continue
 
-            mark_article_enriched(
-                conn,
-                article_id=article["id"],
-                canonical_url=extracted.canonical_url,
-                title=extracted.title or article["title"],
-                published_at=resolved_date,
-                article_text=text,
-                content_hash=content_hash,
-                indicators_json=json_dump(indicators),
-            )
-            logger.info("Enriched article id=%s", article["id"])
+            with pool.connection() as conn:
+                mark_article_enriched(
+                    conn,
+                    article_id=article["id"],
+                    canonical_url=extracted.canonical_url,
+                    title=extracted.title or article["title"],
+                    published_at=resolved_date,
+                    article_text=text,
+                    content_hash=content_hash,
+                    indicators_json=json_dump(indicators),
+                )
+            logger.info("Enriched id=%s", article["id"])
+            processed += 1
 
         except Exception as exc:
-            mark_article_error(conn, article_id=article["id"], error=str(exc))
+            with pool.connection() as conn:
+                mark_article_error(conn, article_id=article["id"], error=str(exc))
             logger.exception("Enrichment failed: %s", article["url"])
+            processed += 1
+
+    return processed
 
 
-def categorize_articles(
-    conn,
-    stop_event=None,
-    source_id: int | None = None,
-) -> None:
-    articles = get_uncategorized_articles(conn, CATEGORIZE_LIMIT_PER_RUN, source_id=source_id)
-    logger.info("Categorizing %d articles", len(articles))
+# ---------------------------------------------------------------------------
+# Categorize worker
+# ---------------------------------------------------------------------------
 
+def _categorize_batch(pool, stop_event, source_id) -> int:
+    """Grab a locked batch of enriched articles, categorize them, return count."""
+    with pool.connection() as conn:
+        articles = get_uncategorized_articles(conn, CATEGORIZE_LIMIT_PER_RUN, source_id=source_id)
+
+    if not articles:
+        return 0
+
+    processed = 0
     for article in articles:
         if stop_event and stop_event.is_set():
-            logger.info("Categorize stage stopped early")
-            return
-
+            break
         try:
             text = article.get("article_text")
             if text is None and article.get("canonical_id"):
-                with conn.cursor() as cur:
-                    cur.execute("SELECT article_text FROM articles WHERE id = %s", (article["canonical_id"],))
-                    row = cur.fetchone()
-                    if row:
-                        text = row["article_text"]
+                with pool.connection() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            "SELECT article_text FROM articles WHERE id = %s",
+                            (article["canonical_id"],),
+                        )
+                        row = cur.fetchone()
+                        if row:
+                            text = row["article_text"]
 
             cats = extract_categories(
                 title=article.get("title"),
                 summary=article.get("summary"),
                 text=text,
             )
-            mark_article_categorized(conn, article_id=article["id"], categories_json=json_dump(cats))
-            logger.debug("Categorized article id=%s: %s", article["id"], cats)
+            with pool.connection() as conn:
+                mark_article_categorized(
+                    conn, article_id=article["id"], categories_json=json_dump(cats),
+                )
+            logger.debug("Categorized id=%s: %s", article["id"], cats)
+            processed += 1
 
         except Exception as exc:
-            logger.exception("Categorization failed for article id=%s: %s", article["id"], exc)
+            logger.exception("Categorization failed for id=%s: %s", article["id"], exc)
+            processed += 1
 
+    return processed
+
+
+# ---------------------------------------------------------------------------
+# Continuous runner
+# ---------------------------------------------------------------------------
+
+def _gather_loop(pool, http_client: HttpClient, robots: RobotsCache, stop_event: threading.Event, source_id, force: bool) -> None:
+    """Runs feed + sitemap ingestion on intervals until stop_event is set."""
+    logger.info("Gather loop started")
+    last_feed_run: float = 0.0
+    last_sitemap_discovery_run: float = 0.0
+    last_sitemap_fetch_run: float = 0.0
+
+    while not stop_event.is_set():
+        now = time.monotonic()
+
+        feed_due = force or (now - last_feed_run >= FEED_FETCH_INTERVAL_SECONDS)
+        sitemap_discovery_due = force or (now - last_sitemap_discovery_run >= SITEMAP_DISCOVERY_INTERVAL_SECONDS)
+        sitemap_fetch_due = force or (now - last_sitemap_fetch_run >= SITEMAP_FETCH_INTERVAL_SECONDS)
+
+        if feed_due or sitemap_discovery_due or sitemap_fetch_due:
+            try:
+                with pool.connection() as conn:
+                    if feed_due:
+                        if source_id is None:
+                            register_feed_endpoints(conn)
+                            register_sitemap_sources(conn)
+                        ingest_feeds(conn, http_client, stop_event, source_id=source_id, force=force)
+                        last_feed_run = time.monotonic()
+
+                    if stop_event.is_set():
+                        break
+
+                    if sitemap_discovery_due:
+                        discover_sitemaps_for_sources(conn, http_client, stop_event, source_id=source_id, force=force)
+                        last_sitemap_discovery_run = time.monotonic()
+
+                    if stop_event.is_set():
+                        break
+
+                    if sitemap_fetch_due:
+                        ingest_sitemaps(conn, http_client, robots, stop_event, source_id=source_id, force=force)
+                        last_sitemap_fetch_run = time.monotonic()
+
+            except Exception:
+                logger.exception("Gather loop error")
+
+        # Sleep in small increments so stop_event is checked promptly
+        for _ in range(30):
+            if stop_event.is_set():
+                break
+            time.sleep(1)
+
+    logger.info("Gather loop stopped")
+
+
+def _worker_loop(name: str, batch_fn, stop_event: threading.Event, idle_sleep: float = 2.0) -> None:
+    """Continuously drain a queue by calling batch_fn until stop_event is set."""
+    logger.info("%s started", name)
+    while not stop_event.is_set():
+        try:
+            processed = batch_fn()
+            if processed == 0:
+                # Queue empty — back off to avoid hammering the DB
+                stop_event.wait(idle_sleep)
+        except Exception:
+            logger.exception("%s batch error", name)
+            stop_event.wait(idle_sleep)
+    logger.info("%s stopped", name)
+
+
+# ---------------------------------------------------------------------------
+# Public entry point
+# ---------------------------------------------------------------------------
 
 def run_pipeline(
     stop_event=None,
@@ -552,60 +675,113 @@ def run_pipeline(
     force: bool = False,
     stage: str | None = None,
 ) -> None:
-    """Run the pipeline.
+    """Start the continuous pipeline.
 
-    stage: None = all stages, "ingest" = discovery/feed/sitemap only,
-           "enrich" = enrichment only, "categorize" = categorize enriched articles only.
+    Creates the DB schema if it doesn't exist (safe on fresh DB).
+    Runs until stop_event is set (or forever if stop_event is None).
+
+    stage: None = all stages, "ingest" = gather only,
+           "enrich" = enrichment only, "categorize" = categorize only.
     """
-    conn = get_connection(DATABASE_DSN)
+    if stop_event is None:
+        stop_event = threading.Event()
+
+    # Bootstrap: init schema and register sources on a plain connection first
+    bootstrap_conn = get_connection(DATABASE_DSN)
+    try:
+        init_db(bootstrap_conn)
+        if stage in (None, "ingest") and source_id is None:
+            register_feed_endpoints(bootstrap_conn)
+            register_sitemap_sources(bootstrap_conn)
+    finally:
+        bootstrap_conn.close()
+
+    pool = ConnectionPool(
+        conninfo=DATABASE_DSN,
+        min_size=2,
+        max_size=ENRICH_WORKERS + CATEGORIZE_WORKERS + 4,
+        open=True,
+        kwargs={"row_factory": dict_row},
+    )
+
+    http_client = HttpClient(
+        timeout=REQUEST_TIMEOUT,
+        impersonate=IMPERSONATE,
+        min_seconds_between_requests_per_domain=MIN_SECONDS_BETWEEN_REQUESTS_PER_DOMAIN,
+    )
+    robots = RobotsCache(http_client)
+
+    run_ingest = stage in (None, "ingest")
+    run_enrich = stage in (None, "enrich")
+    run_categorize = stage in (None, "categorize")
+
+    threads: list[threading.Thread] = []
+
+    # --- Gather thread ---
+    if run_ingest:
+        t = threading.Thread(
+            target=_gather_loop,
+            args=(pool, http_client, robots, stop_event, source_id, force),
+            name="gather",
+            daemon=True,
+        )
+        t.start()
+        threads.append(t)
+
+    # --- Enrich worker threads ---
+    if run_enrich:
+        for i in range(ENRICH_WORKERS):
+            t = threading.Thread(
+                target=_worker_loop,
+                args=(
+                    f"enrich-{i}",
+                    lambda _p=pool, _h=http_client, _r=robots, _s=stop_event, _sid=source_id: _enrich_batch(_p, _h, _r, _s, _sid),
+                    stop_event,
+                ),
+                name=f"enrich-{i}",
+                daemon=True,
+            )
+            t.start()
+            threads.append(t)
+
+    # --- Categorize worker threads ---
+    if run_categorize:
+        for i in range(CATEGORIZE_WORKERS):
+            t = threading.Thread(
+                target=_worker_loop,
+                args=(
+                    f"categorize-{i}",
+                    lambda _p=pool, _s=stop_event, _sid=source_id: _categorize_batch(_p, _s, _sid),
+                    stop_event,
+                    5.0,
+                ),
+                name=f"categorize-{i}",
+                daemon=True,
+            )
+            t.start()
+            threads.append(t)
+
+    logger.info(
+        "Pipeline running: gather=%s enrich_workers=%s categorize_workers=%s",
+        run_ingest, ENRICH_WORKERS if run_enrich else 0, CATEGORIZE_WORKERS if run_categorize else 0,
+    )
+
+    # Block until stop is requested, then wait for all threads to exit
+    try:
+        while not stop_event.is_set():
+            time.sleep(1)
+    except KeyboardInterrupt:
+        logger.info("KeyboardInterrupt — stopping pipeline")
+        stop_event.set()
+
+    for t in threads:
+        t.join(timeout=30)
 
     try:
-        init_db(conn)
+        with pool.connection() as conn:
+            counts = get_counts(conn)
+        logger.info("Pipeline stopped: %s", counts)
+    except Exception:
+        pass
 
-        http_client = HttpClient(
-            timeout=REQUEST_TIMEOUT,
-            impersonate=IMPERSONATE,
-            min_seconds_between_requests_per_domain=MIN_SECONDS_BETWEEN_REQUESTS_PER_DOMAIN,
-        )
-
-        robots = RobotsCache(http_client)
-
-        run_ingest = stage in (None, "ingest")
-        run_enrich = stage in (None, "enrich")
-        run_categorize = stage in (None, "categorize")
-
-        if run_ingest:
-            if source_id is None:
-                register_feed_endpoints(conn)
-                register_sitemap_sources(conn)
-            else:
-                logger.info("Single-source ingest for source_id=%s (force=%s)", source_id, force)
-
-            if stop_event and stop_event.is_set(): return
-            ingest_feeds(conn, http_client, stop_event, source_id=source_id, force=force)
-
-            if stop_event and stop_event.is_set(): return
-            discover_sitemaps_for_sources(conn, http_client, stop_event, source_id=source_id, force=force)
-
-            if stop_event and stop_event.is_set(): return
-            ingest_sitemaps(conn, http_client, robots, stop_event, source_id=source_id, force=force)
-        else:
-            logger.info("Skipping ingest stage (stage=%s)", stage)
-
-        if run_enrich:
-            if stop_event and stop_event.is_set(): return
-            enrich_pending_articles(conn, http_client, robots, stop_event, source_id=source_id)
-        else:
-            logger.info("Skipping enrich stage (stage=%s)", stage)
-
-        if run_categorize:
-            if stop_event and stop_event.is_set(): return
-            categorize_articles(conn, stop_event, source_id=source_id)
-        else:
-            logger.info("Skipping categorize stage (stage=%s)", stage)
-
-        counts = get_counts(conn)
-        logger.info("Run complete: %s", counts)
-
-    finally:
-        conn.close()
+    pool.close()

@@ -117,38 +117,49 @@
   <div class="tab-view hidden" id="view-ops">
     <div class="ops-panel">
 
-      <div class="ops-status-bar">
-        <span class="pipeline-status-label">Status:</span>
-        <span id="opsStatusBadge" class="pipeline-badge badge-idle">idle</span>
-        <span id="opsTiming" class="pipeline-timing"></span>
-        <button class="btn btn-stop" id="opsStopBtn" onclick="opsStop()" disabled style="margin-left:auto">&#9632; Stop</button>
+      <!-- Pipeline control bar -->
+      <div class="ops-control-bar">
+        <div class="ops-control-left">
+          <button class="btn btn-start" id="opsStartBtn" onclick="opsStart(null)">&#9654; Start Pipeline</button>
+          <button class="btn btn-stop" id="opsStopBtn" onclick="opsStop()" disabled>&#9632; Stop</button>
+          <span class="pipeline-status-label">Status:</span>
+          <span id="opsStatusBadge" class="pipeline-badge badge-idle">idle</span>
+          <span id="opsTiming" class="pipeline-timing"></span>
+        </div>
+        <div class="ops-worker-counts" id="opsWorkerCounts"></div>
       </div>
 
       <div class="ops-body">
 
-        <!-- Left: stage cards -->
+        <!-- Left: info + maintenance cards -->
         <div class="ops-left">
           <div class="ops-stages">
 
-            <div class="ops-stage-card" id="opsCard-ingest">
-              <div class="ops-stage-title">Ingest Sources</div>
-              <div class="ops-stage-desc">Fetch RSS/Atom feeds, discover sitemap endpoints via robots.txt, and crawl sitemaps. Adds newly found articles with status <span class="badge badge-discovered">discovered</span>.</div>
-              <button class="btn ops-stage-btn" id="opsBtn-ingest" onclick="opsStart('ingest')">&#9654; Run Ingest</button>
+            <!-- Pipeline architecture info -->
+            <div class="ops-stage-card ops-stage-card--info">
+              <div class="ops-stage-title">Pipeline Architecture</div>
+              <div class="ops-flow">
+                <div class="ops-flow-stage ops-flow-gather">
+                  <span class="ops-flow-icon">&#128257;</span>
+                  <span class="ops-flow-name">Gather</span>
+                  <span class="ops-flow-detail">1 thread · feeds + sitemaps</span>
+                </div>
+                <div class="ops-flow-arrow">&#8594;</div>
+                <div class="ops-flow-stage ops-flow-enrich">
+                  <span class="ops-flow-icon">&#128269;</span>
+                  <span class="ops-flow-name">Enrich</span>
+                  <span class="ops-flow-detail" id="enrichWorkerCount">4 workers</span>
+                </div>
+                <div class="ops-flow-arrow">&#8594;</div>
+                <div class="ops-flow-stage ops-flow-categorize">
+                  <span class="ops-flow-icon">&#127991;</span>
+                  <span class="ops-flow-name">Categorize</span>
+                  <span class="ops-flow-detail" id="categorizeWorkerCount">2 workers</span>
+                </div>
+              </div>
             </div>
 
-            <div class="ops-stage-card" id="opsCard-enrich">
-              <div class="ops-stage-title">Enrich Articles</div>
-              <div class="ops-stage-desc">Fetch full article text, extract threat indicators (CVEs, IPs, hashes), deduplicate, and promote articles to status <span class="badge badge-enriched">enriched</span>.</div>
-              <button class="btn ops-stage-btn" id="opsBtn-enrich" onclick="opsStart('enrich')">&#9654; Run Enrich</button>
-            </div>
-
-            <div class="ops-stage-card" id="opsCard-categorize">
-              <div class="ops-stage-title">Categorize</div>
-              <div class="ops-stage-desc">Keyword-match enriched articles to extract countries, sectors, and APT/hacktivist groups. Skips articles already manually reviewed.</div>
-              <button class="btn ops-stage-btn" id="opsBtn-categorize" onclick="opsStart('categorize')">&#9654; Run Categorize</button>
-            </div>
-
-            <div class="ops-stage-card" id="opsCard-all">
+            <div class="ops-stage-card" id="opsCard-maintenance">
               <div class="ops-stage-title">Maintenance</div>
               <div class="ops-stage-desc">Permanently deletes all <span class="badge badge-filtered">filtered</span>, <span class="badge badge-error">error</span>, and <span class="badge badge-outdated">outdated</span> articles from the database.</div>
               <button class="btn btn-purge ops-stage-btn" id="purgeDiscardsBtn" onclick="purgeDiscards()">&#128465; Remove Junk</button>
@@ -156,21 +167,28 @@
 
             <div class="ops-stage-card" id="opsCard-dbinit">
               <div class="ops-stage-title">Initialize Database</div>
-              <div class="ops-stage-desc">Creates all required tables if they do not exist. Safe to run on an existing database — does not drop or modify existing data. Run this once on a fresh deployment before using the pipeline.</div>
+              <div class="ops-stage-desc">Creates all required tables if they do not exist. Safe to run on an existing database — does not drop or modify existing data.</div>
               <button class="btn btn-ghost ops-stage-btn" id="dbInitBtn" onclick="dbInit()">&#9654; Init DB</button>
             </div>
 
           </div><!-- /.ops-stages -->
         </div><!-- /.ops-left -->
 
-        <!-- Right: live log -->
+        <!-- Right: live log with worker filter -->
         <div class="ops-right">
           <div class="pipeline-log-header">
             <span class="pipeline-log-title">Live Log</span>
+            <div class="log-filter-tabs" id="logFilterTabs">
+              <button class="log-filter-btn active" data-worker="all" onclick="setLogFilter('all')">All</button>
+              <button class="log-filter-btn" data-worker="gather" onclick="setLogFilter('gather')">Gather</button>
+              <button class="log-filter-btn" data-worker="enrich" onclick="setLogFilter('enrich')">Enrich</button>
+              <button class="log-filter-btn" data-worker="categorize" onclick="setLogFilter('categorize')">Categorize</button>
+              <button class="log-filter-btn" data-worker="system" onclick="setLogFilter('system')">System</button>
+            </div>
             <button class="btn btn-ghost btn-xs" onclick="clearOpsLog()">Clear</button>
           </div>
           <div class="pipeline-log" id="opsLog">
-            <div class="log-placeholder">Launch a stage to see live output.</div>
+            <div class="log-placeholder">Start the pipeline to see live output.</div>
           </div>
         </div><!-- /.ops-right -->
 
