@@ -3,62 +3,139 @@ import re
 # ── Sectors ───────────────────────────────────────────────────────────────────
 
 SECTOR_KEYWORDS: dict[str, list[str]] = {
-    "Financial": [
-        "bank", "banking", "financial", "finance", "fintech", "stock exchange",
-        "nasdaq", "nyse", "swift", "payment", "cryptocurrency", "crypto",
-        "bitcoin", "blockchain", "atm", "credit card", "debit card", "wire transfer",
-        "investment", "hedge fund", "insurance", "central bank", "federal reserve",
-        "treasury", "brokerage", "trading platform", "forex", "lending",
+    # CISA Critical Infrastructure Sector 1
+    "Chemical": [
+        "chemical", "chemical plant", "chemical facility", "petrochemical",
+        "toxic chemical", "hazmat", "hazardous material", "chemical manufacturer",
+        "chlorine", "ammonia plant", "industrial chemical", "chemical sector",
+        "specialty chemical", "agrochemical",
     ],
-    "Government": [
-        "government", "ministry", "parliament", "senate", "congress", "federal agency",
-        "department of", "intelligence agency", "military", "armed forces", "defense department",
-        "homeland security", "election", "voting", "municipality", "state agency",
-        "diplomatic", "embassy", "consulate", "nato", "interpol", "law enforcement",
-        "police department", "fbi", "cia", "nsa", "gchq", "mossad", "fsb",
+    # CISA Critical Infrastructure Sector 2
+    "Commercial Facilities": [
+        "commercial facility", "retail", "shopping mall", "hotel", "casino",
+        "stadium", "sports venue", "arena", "theme park", "convention center",
+        "office building", "real estate", "hospitality", "entertainment venue",
+        "commercial real estate", "lodging",
     ],
-    "Technology": [
-        "software", "hardware", "cloud computing", "saas", "microsoft", "google",
-        "amazon web services", "aws", "apple", "meta", "oracle", "ibm", "cisco",
-        "vmware", "salesforce", "semiconductor", "chip maker", "processor",
-        "data center", "tech company", "technology company", "it company",
-        "cybersecurity company", "open source software", "github", "zero-day",
-        "software vulnerability", "patch", "firmware",
-    ],
-    "Healthcare": [
-        "hospital", "healthcare", "health system", "clinic", "pharmacy",
-        "pharmaceutical", "biotech", "drug maker", "patient data", "health record",
-        "ehr", "electronic health record", "fda", "nhs", "vaccine",
-        "medical device", "health insurance", "medicare", "medicaid",
-    ],
-    "Energy": [
-        "energy", "oil", "gas", "petroleum", "pipeline", "power grid", "electricity",
-        "utility", "nuclear", "renewable", "solar", "wind farm", "refinery",
-        "opec", "lng", "coal", "power plant", "electrical grid", "scada",
-    ],
-    "Logistics": [
-        "logistics", "shipping", "supply chain", "freight", "port", "airport",
-        "aviation", "airline", "railway", "transportation", "cargo", "warehouse",
-        "customs", "import", "export", "fleet management", "delivery",
-    ],
-    "Defense": [
-        "defense contractor", "lockheed", "raytheon", "northrop", "bae systems",
-        "general dynamics", "boeing defense", "weapons", "missile", "drone",
-        "military contractor", "pentagon", "defense industry", "arms",
-    ],
-    "Telecommunications": [
+    # CISA Critical Infrastructure Sector 3
+    "Communications": [
         "telecom", "telecommunications", "mobile network", "5g", "carrier",
         "isp", "internet provider", "broadband", "wireless", "att", "verizon",
-        "t-mobile", "vodafone", "telefonica", "operator", "cell tower",
+        "t-mobile", "vodafone", "telefonica", "cell tower", "satellite",
+        "communications network", "internet infrastructure", "dns",
+        "undersea cable", "submarine cable", "communication sector",
     ],
-    "Education": [
-        "university", "college", "school", "education", "academic", "research institution",
-        "student", "campus", "faculty", "k-12",
+    # CISA Critical Infrastructure Sector 4
+    "Critical Manufacturing": [
+        "critical manufacturing", "steel mill", "iron", "aluminum",
+        "primary metal", "machinery manufacturer", "heavy equipment",
+        "engine manufacturer", "turbine", "aerospace manufacturer",
+        "automotive manufacturer", "vehicle manufacturer", "manufacturing plant",
+        "industrial manufacturer", "assembly plant",
     ],
-    "Critical Infrastructure": [
-        "critical infrastructure", "industrial control", "ics", "ot network",
-        "operational technology", "water treatment", "dam", "smart grid",
-        "building automation", "plc", "hmi", "modbus", "dnp3",
+    # CISA Critical Infrastructure Sector 5
+    "Dams": [
+        "dam", "hydroelectric", "reservoir", "levee", "flood control",
+        "water control structure", "hydropower", "irrigation dam",
+        "dam infrastructure", "dam sector",
+    ],
+    # CISA Critical Infrastructure Sector 6
+    "Defense Industrial Base": [
+        "defense contractor", "defense industrial base", "dib",
+        "lockheed", "raytheon", "northrop", "bae systems",
+        "general dynamics", "boeing defense", "weapons manufacturer",
+        "missile manufacturer", "drone manufacturer",
+        "military contractor", "pentagon", "defense industry", "arms manufacturer",
+        "defense supplier", "military hardware",
+    ],
+    # CISA Critical Infrastructure Sector 7
+    "Emergency Services": [
+        "emergency services", "first responder", "fire department", "fire service",
+        "police", "law enforcement", "ems", "emergency medical",
+        "ambulance", "911", "public safety", "rescue", "emergency management",
+        "fema", "coast guard", "search and rescue",
+    ],
+    # CISA Critical Infrastructure Sector 8
+    "Energy": [
+        "energy sector", "oil", "gas", "petroleum", "pipeline", "power grid",
+        "electricity", "electric utility", "utility", "nuclear power",
+        "renewable energy", "solar", "wind farm", "refinery",
+        "opec", "lng", "coal", "power plant", "electrical grid", "scada",
+        "natural gas", "oil and gas", "offshore drilling", "electric grid",
+        "energy infrastructure",
+    ],
+    # CISA Critical Infrastructure Sector 9
+    "Financial Services": [
+        "bank", "banking", "financial services", "finance", "fintech",
+        "stock exchange", "nasdaq", "nyse", "swift", "payment system",
+        "cryptocurrency", "bitcoin", "blockchain", "atm", "credit card",
+        "wire transfer", "investment firm", "hedge fund", "insurance",
+        "central bank", "federal reserve", "treasury", "brokerage",
+        "trading platform", "forex", "financial institution",
+        "credit union", "money transfer",
+    ],
+    # CISA Critical Infrastructure Sector 10
+    "Food and Agriculture": [
+        "food", "agriculture", "farming", "crop", "livestock", "food supply",
+        "food processing", "grocery", "supermarket", "food manufacturer",
+        "food safety", "fda food", "usda", "water irrigation", "agribusiness",
+        "food and agriculture", "food sector", "meat processing",
+        "dairy", "grain", "supply chain food",
+    ],
+    # CISA Critical Infrastructure Sector 11
+    "Government Facilities": [
+        "government", "ministry", "parliament", "senate", "congress",
+        "federal agency", "government building", "government facility",
+        "state agency", "municipality", "city hall", "courthouse",
+        "military base", "embassy", "consulate", "diplomatic",
+        "homeland security", "election infrastructure", "voting system",
+        "government network", "federal government", "local government",
+    ],
+    # CISA Critical Infrastructure Sector 12
+    "Healthcare and Public Health": [
+        "hospital", "healthcare", "health system", "clinic", "pharmacy",
+        "pharmaceutical", "biotech", "drug maker", "patient data",
+        "health record", "ehr", "electronic health record", "fda",
+        "nhs", "vaccine", "medical device", "health insurance",
+        "medicare", "medicaid", "public health", "health sector",
+        "medical center", "health department", "cdc", "who",
+        "laboratory", "blood bank",
+    ],
+    # CISA Critical Infrastructure Sector 13
+    "Information Technology": [
+        "software", "hardware", "cloud computing", "saas", "microsoft",
+        "google", "amazon web services", "aws", "apple", "meta",
+        "oracle", "ibm", "cisco", "vmware", "salesforce",
+        "semiconductor", "chip maker", "processor", "data center",
+        "tech company", "it company", "cybersecurity company",
+        "open source software", "github", "zero-day",
+        "software vulnerability", "patch", "firmware", "it sector",
+        "information technology", "managed service provider", "msp",
+        "cloud provider", "software supply chain",
+    ],
+    # CISA Critical Infrastructure Sector 14
+    "Nuclear Reactors, Materials, and Waste": [
+        "nuclear reactor", "nuclear plant", "nuclear facility",
+        "nuclear material", "radioactive", "nuclear waste",
+        "spent fuel", "uranium", "plutonium", "iaea",
+        "nuclear regulatory", "nrc", "nuclear sector",
+        "radiological", "nuclear energy",
+    ],
+    # CISA Critical Infrastructure Sector 15
+    "Transportation Systems": [
+        "transportation", "aviation", "airline", "airport", "railway",
+        "railroad", "freight", "port", "maritime", "shipping",
+        "logistics", "supply chain", "cargo", "trucking",
+        "pipeline transportation", "mass transit", "subway", "public transit",
+        "faa", "tsa", "transportation infrastructure", "traffic system",
+    ],
+    # CISA Critical Infrastructure Sector 16
+    "Water and Wastewater Systems": [
+        "water utility", "water system", "wastewater", "water treatment",
+        "drinking water", "water infrastructure", "water supply",
+        "water plant", "sewage", "water sector", "water authority",
+        "epa water", "water and wastewater", "desalination",
+        "water scada", "water ics",
     ],
 }
 

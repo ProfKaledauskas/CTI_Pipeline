@@ -232,7 +232,9 @@ def list_sources():
             (SELECT COUNT(*) FROM discovery_endpoints de
              WHERE de.source_id = s.id)                             AS endpoint_count,
             (SELECT COUNT(*) FROM discovery_endpoints de
-             WHERE de.source_id = s.id AND de.last_error IS NOT NULL) AS endpoint_error_count
+             WHERE de.source_id = s.id AND de.last_error IS NOT NULL) AS endpoint_error_count,
+            (SELECT COUNT(*) FROM discovery_endpoints de
+             WHERE de.source_id = s.id AND de.endpoint_type = 'feed') AS feed_count
         FROM sources s
         LEFT JOIN articles a ON a.source_id = s.id
         GROUP BY s.id, s.name, s.domain, s.base_url, s.priority,

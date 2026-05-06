@@ -60,6 +60,7 @@
     <button class="tab-btn active" id="tab-feed" onclick="switchTab('feed')">Feed</button>
     <button class="tab-btn" id="tab-sources" onclick="switchTab('sources')">Sources</button>
     <button class="tab-btn" id="tab-ops" onclick="switchTab('ops')">Run Ops</button>
+    <button class="tab-btn" id="tab-single" onclick="switchTab('single')">Single Source</button>
     <button class="tab-btn" id="tab-dashboard" onclick="switchTab('dashboard')">Dashboard</button>
   </nav>
 
@@ -140,21 +141,21 @@
               <div class="ops-stage-title">Pipeline Architecture</div>
               <div class="ops-flow">
                 <div class="ops-flow-stage ops-flow-gather">
-                  <span class="ops-flow-icon">&#128257;</span>
-                  <span class="ops-flow-name">Gather</span>
-                  <span class="ops-flow-detail">1 thread · feeds + sitemaps</span>
+                  <span class="ops-flow-name">GATHER</span>
+                  <span class="ops-flow-detail">feeds + sitemaps</span>
+                  <span class="ops-flow-sub">1 thread</span>
                 </div>
-                <div class="ops-flow-arrow">&#8594;</div>
+                <div class="ops-flow-arrow">&#8595;</div>
                 <div class="ops-flow-stage ops-flow-enrich">
-                  <span class="ops-flow-icon">&#128269;</span>
-                  <span class="ops-flow-name">Enrich</span>
-                  <span class="ops-flow-detail" id="enrichWorkerCount">4 workers</span>
+                  <span class="ops-flow-name">ENRICH</span>
+                  <span class="ops-flow-detail">fetch · extract · dedupe</span>
+                  <span class="ops-flow-sub" id="enrichWorkerCount">4 workers</span>
                 </div>
-                <div class="ops-flow-arrow">&#8594;</div>
+                <div class="ops-flow-arrow">&#8595;</div>
                 <div class="ops-flow-stage ops-flow-categorize">
-                  <span class="ops-flow-icon">&#127991;</span>
-                  <span class="ops-flow-name">Categorize</span>
-                  <span class="ops-flow-detail" id="categorizeWorkerCount">2 workers</span>
+                  <span class="ops-flow-name">CATEGORIZE</span>
+                  <span class="ops-flow-detail">sectors · countries · groups</span>
+                  <span class="ops-flow-sub" id="categorizeWorkerCount">2 workers</span>
                 </div>
               </div>
             </div>
@@ -208,6 +209,46 @@
     </div>
   </div>
 
+  <!-- Single Source view -->
+  <div class="tab-view hidden" id="view-single">
+    <div class="single-panel">
+
+      <div class="single-header">
+        <span class="single-title">Run Pipeline on Single Source</span>
+        <span class="single-desc">Runs the full pipeline restricted to one source. Interval gates are bypassed (force mode). <strong>Only one pipeline run at a time</strong> — cannot run alongside the main pipeline. Log is shared with Run Ops.</span>
+      </div>
+
+      <div class="single-controls">
+        <select id="singleSourceSelect" class="single-select">
+          <option value="">— select a source —</option>
+        </select>
+        <button class="btn btn-start" id="singleStartBtn" onclick="singleStart()" disabled>&#9654; Run</button>
+        <button class="btn btn-stop" id="singleStopBtn" onclick="singleStop()" disabled>&#9632; Stop</button>
+        <span class="pipeline-status-label">Status:</span>
+        <span id="singleStatusBadge" class="pipeline-badge badge-idle">idle</span>
+        <span id="singleTiming" class="pipeline-timing"></span>
+      </div>
+
+      <div class="single-body">
+        <div class="pipeline-log-header">
+          <span class="pipeline-log-title">Live Log</span>
+          <div class="log-filter-tabs" id="singleLogFilterTabs">
+            <button class="log-filter-btn active" data-worker="all" onclick="setSingleLogFilter('all')">All</button>
+            <button class="log-filter-btn" data-worker="gather" onclick="setSingleLogFilter('gather')">Gather</button>
+            <button class="log-filter-btn" data-worker="enrich" onclick="setSingleLogFilter('enrich')">Enrich</button>
+            <button class="log-filter-btn" data-worker="categorize" onclick="setSingleLogFilter('categorize')">Categorize</button>
+            <button class="log-filter-btn" data-worker="system" onclick="setSingleLogFilter('system')">System</button>
+          </div>
+          <button class="btn btn-ghost btn-xs" onclick="clearSingleLog()">Clear</button>
+        </div>
+        <div class="pipeline-log" id="singleLog">
+          <div class="log-placeholder">Select a source and press Run. Log is shared with Run Ops.</div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
   <!-- Sources view -->
   <div class="tab-view hidden" id="view-sources">
     <div class="sources-toolbar">
@@ -230,12 +271,11 @@
             <th class="txt">Latest Article</th>
             <th class="txt">Last Seen</th>
             <th class="txt">Sitemap Health</th>
-            <th class="txt">Scrape</th>
             <th class="txt">Remove Source</th>
           </tr>
         </thead>
         <tbody id="sourcesBody">
-          <tr><td colspan="14" class="empty-state">Loading…</td></tr>
+          <tr><td colspan="13" class="empty-state">Loading…</td></tr>
         </tbody>
       </table>
     </div>

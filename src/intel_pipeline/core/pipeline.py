@@ -614,38 +614,53 @@ def _gather_loop(pool, http_client: HttpClient, robots: RobotsCache, stop_event:
         sitemap_discovery_due = force or (now - last_sitemap_discovery_run >= SITEMAP_DISCOVERY_INTERVAL_SECONDS)
         sitemap_fetch_due = force or (now - last_sitemap_fetch_run >= SITEMAP_FETCH_INTERVAL_SECONDS)
 
-        if feed_due or sitemap_discovery_due or sitemap_fetch_due:
+        if feed_due:
             try:
                 with pool.connection() as conn:
-                    if feed_due:
-                        if source_id is None:
-                            register_feed_endpoints(conn)
-                            register_sitemap_sources(conn)
-                        ingest_feeds(conn, http_client, stop_event, source_id=source_id, force=force)
-                        last_feed_run = time.monotonic()
-
-                    if stop_event.is_set():
-                        break
-
-                    if sitemap_discovery_due:
-                        discover_sitemaps_for_sources(conn, http_client, stop_event, source_id=source_id, force=force)
-                        last_sitemap_discovery_run = time.monotonic()
-
-                    if stop_event.is_set():
-                        break
-
-                    if sitemap_fetch_due:
-                        ingest_sitemaps(conn, http_client, robots, stop_event, source_id=source_id, force=force)
-                        last_sitemap_fetch_run = time.monotonic()
-
+                    if source_id is None:
+                        register_feed_endpoints(conn)
+                        register_sitemap_sources(conn)
+                    ingest_feeds(conn, http_client, stop_event, source_id=source_id, force=force)
+                last_feed_run = time.monotonic()
             except Exception:
-                logger.exception("Gather loop error")
+                logger.exception("Gather loop error (feeds)")
 
-        # Sleep in small increments so stop_event is checked promptly
-        for _ in range(30):
-            if stop_event.is_set():
-                break
+        if stop_event.is_set():
+            break
+
+        if sitemap_discovery_due:
+            try:
+                with pool.connection() as conn:
+                    discover_sitemaps_for_sources(conn, http_client, stop_event, source_id=source_id, force=force)
+                last_sitemap_discovery_run = time.monotonic()
+            except Exception:
+                logger.exception("Gather loop error (sitemap discovery)")
+
+        if stop_event.is_set():
+            break
+
+        if sitemap_fetch_due:
+            try:
+                with pool.connection() as conn:
+                    ingest_sitemaps(conn, http_client, robots, stop_event, source_id=source_id, force=force)
+                last_sitemap_fetch_run = time.monotonic()
+            except Exception:
+                logger.exception("Gather loop error (sitemap fetch)")
+
+        # Sleep until the next stage is due, checking stop_event every second
+        now = time.monotonic()
+        next_feed_in = max(0, FEED_FETCH_INTERVAL_SECONDS - (now - last_feed_run))
+        next_sitemap_discovery_in = max(0, SITEMAP_DISCOVERY_INTERVAL_SECONDS - (now - last_sitemap_discovery_run))
+        next_sitemap_fetch_in = max(0, SITEMAP_FETCH_INTERVAL_SECONDS - (now - last_sitemap_fetch_run))
+        sleep_total = int(min(next_feed_in, next_sitemap_discovery_in, next_sitemap_fetch_in))
+        logger.info(
+            "Gather idle — next feed in %ds, next sitemap fetch in %ds",
+            int(next_feed_in), int(next_sitemap_fetch_in),
+        )
+        elapsed = 0
+        while elapsed < sleep_total and not stop_event.is_set():
             time.sleep(1)
+            elapsed += 1
 
     logger.info("Gather loop stopped")
 
@@ -653,12 +668,19 @@ def _gather_loop(pool, http_client: HttpClient, robots: RobotsCache, stop_event:
 def _worker_loop(name: str, batch_fn, stop_event: threading.Event, idle_sleep: float = 2.0) -> None:
     """Continuously drain a queue by calling batch_fn until stop_event is set."""
     logger.info("%s started", name)
+    _idle_log_interval = 60.0  # log "queue empty" at most once per minute
+    _last_idle_log: float = 0.0
     while not stop_event.is_set():
         try:
             processed = batch_fn()
             if processed == 0:
-                # Queue empty — back off to avoid hammering the DB
+                now = time.monotonic()
+                if now - _last_idle_log >= _idle_log_interval:
+                    logger.debug("%s queue empty — waiting", name)
+                    _last_idle_log = now
                 stop_event.wait(idle_sleep)
+            else:
+                _last_idle_log = 0.0  # reset so next idle period logs immediately
         except Exception:
             logger.exception("%s batch error", name)
             stop_event.wait(idle_sleep)

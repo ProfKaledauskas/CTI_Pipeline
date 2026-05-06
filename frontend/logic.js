@@ -431,13 +431,14 @@ function switchTab(tab) {
     document.getElementById(`view-${tab}`).classList.remove("hidden");
     if (tab === "sources") loadSourcesView();
     if (tab === "ops") initOpsTab();
+    if (tab === "single") initSingleTab();
     if (tab === "dashboard") loadDashboard();
 }
 
 // ── Sources view ──────────────────────────────────────────────────────────
 async function loadSourcesView() {
     const tbody = document.getElementById("sourcesBody");
-    tbody.innerHTML = `<tr><td colspan="14" class="empty-state"><span class="spinner"></span></td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="13" class="empty-state"><span class="spinner"></span></td></tr>`;
 
     try {
         const r = await fetch("/api/sources");
@@ -448,7 +449,7 @@ async function loadSourcesView() {
             `${sources.length} source${sources.length !== 1 ? "s" : ""}`;
 
         if (!sources.length) {
-            tbody.innerHTML = `<tr><td colspan="14" class="empty-state">No sources registered.</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="13" class="empty-state">No sources registered.</td></tr>`;
             return;
         }
 
@@ -492,9 +493,14 @@ async function loadSourcesView() {
                 ).join("")}
             </select>`;
 
+            const hasFeed = (s.feed_count || 0) > 0;
+            const feedBadge = hasFeed
+                ? `<span class="src-type-badge src-type-rss">RSS</span>`
+                : `<span class="src-type-badge src-type-sitemap">Sitemap</span>`;
+
             return `<tr>
                 <td>
-                    <div class="src-name">${name}</div>
+                    <div class="src-name">${name} ${feedBadge}</div>
                     <div class="src-domain"><a href="${escHtml(s.base_url)}" target="_blank" rel="noopener">${domain}</a></div>
                 </td>
                 <td class="num">${priorityCell}</td>
@@ -508,12 +514,11 @@ async function loadSourcesView() {
                 <td class="date-cell">${latestArticle}</td>
                 <td class="date-cell">${lastSeen}</td>
                 <td>${sitemapHealth}</td>
-                <td><button class="btn-scrape" onclick="scrapeSource(${s.id}, &quot;${escHtml(s.name || s.domain)}&quot;)" title="Scrape this source only">&#9654; Scrape</button></td>
                 <td><button class="btn-remove" onclick="deleteSource(${s.id}, &quot;${escHtml(s.name || s.domain)}&quot;)" title="Remove source">&times;</button></td>
             </tr>`;
         }).join("");
     } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="14" class="empty-state" style="color:var(--red)">Failed to load: ${err.message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="13" class="empty-state" style="color:var(--red)">Failed to load: ${err.message}</td></tr>`;
     }
 }
 
@@ -526,17 +531,150 @@ async function setSourcePriority(id, priority) {
     }
 }
 
-async function scrapeSource(id, name) {
-    if (!confirm(`Scrape only "${name}"?\n\nRuns the full pipeline restricted to this source. Interval gates bypassed (force).`)) return;
+// ── Single Source tab ─────────────────────────────────────────────────────
+let _singleLogIndex = 0;
+let _singleAllLogs = [];
+let _singleLogFilter = "all";
+let _singlePollTimer = null;
+
+async function initSingleTab() {
+    const sel = document.getElementById("singleSourceSelect");
     try {
-        const r = await fetch(`/api/pipeline/start?source_id=${id}&force=true`, { method: "POST" });
-        const d = await r.json();
-        if (!r.ok) { alert(d.detail || "Cannot start scrape."); return; }
-        _opsLogIndex = 0;
-        _opsAllLogs = [];
-        switchTab("ops");
+        const r = await fetch("/api/sources");
+        const data = await r.json();
+        const sources = Array.isArray(data) ? data : (data.sources || []);
+        sel.innerHTML = `<option value="">— select a source —</option>` +
+            sources.map(s => {
+                const label = s.name || s.domain || s.base_url;
+                return `<option value="${s.id}">${escHtml(label)}</option>`;
+            }).join("");
     } catch (err) {
-        alert("Network error: " + err.message);
+        sel.innerHTML = `<option value="">Failed to load sources</option>`;
+    }
+    document.getElementById("singleStartBtn").disabled = false;
+    pollSingleStatus();
+}
+
+async function singleStart() {
+    const sel = document.getElementById("singleSourceSelect");
+    const sourceId = sel.value;
+    if (!sourceId) { alert("Select a source first."); return; }
+    try {
+        const r = await fetch(`/api/pipeline/start?source_id=${sourceId}&force=true`, { method: "POST" });
+        const d = await r.json();
+        if (!r.ok) { alert(d.detail || "Cannot start pipeline."); return; }
+        _singleLogIndex = 0;
+        _singleAllLogs = [];
+        document.getElementById("singleLog").innerHTML = "";
+        scheduleSinglePoll();
+        updateSingleUI({ status: "running" });
+    } catch (err) { alert("Network error: " + err.message); }
+}
+
+async function singleStop() {
+    try {
+        const r = await fetch("/api/pipeline/stop", { method: "POST" });
+        const d = await r.json();
+        if (!r.ok) { alert(d.detail || "Cannot stop pipeline."); return; }
+        updateSingleUI({ status: "stopping" });
+    } catch (err) { alert("Network error: " + err.message); }
+}
+
+async function pollSingleStatus() {
+    try {
+        const [sr, lr] = await Promise.all([
+            fetch("/api/pipeline/status"),
+            fetch(`/api/pipeline/logs?since=${_singleLogIndex}`),
+        ]);
+        const status = await sr.json();
+        const logData = await lr.json();
+        appendSingleLogs(logData.logs);
+        _singleLogIndex = logData.total;
+        updateSingleUI(status);
+        if (status.status === "running" || status.status === "stopping") {
+            scheduleSinglePoll();
+        } else {
+            clearSinglePollTimer();
+        }
+    } catch { scheduleSinglePoll(); }
+}
+
+function scheduleSinglePoll() {
+    clearSinglePollTimer();
+    _singlePollTimer = setTimeout(pollSingleStatus, 2000);
+}
+
+function clearSinglePollTimer() {
+    if (_singlePollTimer) { clearTimeout(_singlePollTimer); _singlePollTimer = null; }
+}
+
+function setSingleLogFilter(worker) {
+    _singleLogFilter = worker;
+    document.querySelectorAll("#singleLogFilterTabs .log-filter-btn").forEach(b => {
+        b.classList.toggle("active", b.dataset.worker === worker);
+    });
+    _redrawSingleLog();
+}
+
+function _redrawSingleLog() {
+    const box = document.getElementById("singleLog");
+    box.innerHTML = "";
+    const lines = _singleLogFilter === "all"
+        ? _singleAllLogs
+        : _singleAllLogs.filter(e => e.worker === _singleLogFilter);
+    if (!lines.length) {
+        box.innerHTML = `<div class="log-placeholder">No ${_singleLogFilter === "all" ? "" : _singleLogFilter + " "}log entries yet.</div>`;
+        return;
+    }
+    for (const entry of lines) box.appendChild(_makeLogLine(entry));
+    box.scrollTop = box.scrollHeight;
+}
+
+function appendSingleLogs(lines) {
+    if (!lines.length) return;
+    const box = document.getElementById("singleLog");
+    const placeholder = box.querySelector(".log-placeholder");
+    if (placeholder) placeholder.remove();
+    const atBottom = box.scrollHeight - box.scrollTop <= box.clientHeight + 40;
+    for (const entry of lines) {
+        _singleAllLogs.push(entry);
+        if (_singleLogFilter === "all" || entry.worker === _singleLogFilter) {
+            box.appendChild(_makeLogLine(entry));
+        }
+    }
+    if (atBottom) box.scrollTop = box.scrollHeight;
+}
+
+function clearSingleLog() {
+    _singleLogIndex = 0;
+    _singleAllLogs = [];
+    document.getElementById("singleLog").innerHTML =
+        `<div class="log-placeholder">Log cleared.</div>`;
+}
+
+function updateSingleUI(status) {
+    const badge = document.getElementById("singleStatusBadge");
+    const timing = document.getElementById("singleTiming");
+    const startBtn = document.getElementById("singleStartBtn");
+    const stopBtn = document.getElementById("singleStopBtn");
+    if (!badge) return;
+    const s = status.status;
+    badge.textContent = s;
+    badge.className = `pipeline-badge badge-${s}`;
+    const running = s === "running" || s === "stopping";
+    startBtn.disabled = running;
+    stopBtn.disabled = !running || s === "stopping";
+    if (status.started_at) {
+        const start = new Date(status.started_at).toLocaleTimeString("en-GB", { hour12: false });
+        if (status.finished_at) {
+            const end = new Date(status.finished_at).toLocaleTimeString("en-GB", { hour12: false });
+            const secs = Math.round((new Date(status.finished_at) - new Date(status.started_at)) / 1000);
+            timing.textContent = `${start} → ${end} (${secs}s)`;
+        } else {
+            timing.textContent = `Running since ${start}`;
+        }
+    } else {
+        timing.textContent = "";
     }
 }
 

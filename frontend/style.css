@@ -722,6 +722,84 @@
     .tab-view { display: block; }
     .tab-view.hidden { display: none; }
 
+    /* ── Single Source view ──────────────────────────────────────── */
+    .single-panel {
+        padding: 20px 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        height: calc(100vh - 132px);
+        box-sizing: border-box;
+    }
+
+    .single-header {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+    }
+
+    .single-title {
+        font-family: 'Nimbus Mono PS', 'Courier New', monospace;
+        font-size: 0.9rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.07em;
+        color: var(--accent2);
+    }
+
+    .single-desc {
+        font-size: 0.82rem;
+        color: var(--muted);
+    }
+
+    .single-controls {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 12px 16px;
+    }
+
+    .single-select {
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        color: var(--text);
+        padding: 6px 10px;
+        font-size: 0.85rem;
+        min-width: 240px;
+        outline: none;
+    }
+
+    .single-select:focus {
+        border-color: var(--accent2);
+    }
+
+    .single-body {
+        display: flex;
+        flex-direction: column;
+        gap: 0;
+        flex: 1;
+        min-height: 0;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        overflow: hidden;
+    }
+
+    .single-body .pipeline-log-header {
+        border-bottom: 1px solid var(--border);
+        border-radius: 0;
+    }
+
+    .single-body .pipeline-log {
+        flex: 1;
+        min-height: 0;
+    }
+
     /* ── Sources view ─────────────────────────────────────────────── */
     .sources-toolbar {
         display: flex;
@@ -803,6 +881,28 @@
     }
 
     .src-domain a:hover { color: var(--accent2); text-decoration: underline; }
+
+    .src-type-badge {
+        display: inline-block;
+        font-family: 'Nimbus Mono PS', 'Courier New', monospace;
+        font-size: 0.62rem;
+        font-weight: 700;
+        padding: 1px 5px;
+        border-radius: 3px;
+        vertical-align: middle;
+        letter-spacing: 0.04em;
+    }
+
+    .src-type-rss {
+        background: #ff6600;
+        color: #fff;
+    }
+
+    .src-type-sitemap {
+        background: #30363d;
+        color: var(--muted);
+        border: 1px solid var(--border);
+    }
 
     .health-badge {
         font-family: 'Nimbus Mono PS', 'Courier New', monospace;
@@ -1148,26 +1248,6 @@
         max-height: 300px;
     }
 
-    .btn-scrape {
-        background: var(--green, #22c55e);
-        color: #0a0a0a;
-        border: none;
-        font-size: 0.75rem;
-        font-weight: 600;
-        padding: 4px 10px;
-        border-radius: 4px;
-        cursor: pointer;
-        white-space: nowrap;
-    }
-
-    .btn-scrape:hover {
-        filter: brightness(1.15);
-    }
-
-    .btn-scrape:disabled {
-        opacity: 0.5;
-        cursor: not-allowed;
-    }
 
     .priority-select {
         background: var(--surface2);
@@ -1356,55 +1436,58 @@
 
     /* ── Pipeline flow diagram ───────────────────────────────────── */
     .ops-stage-card--info {
-        border-color: #1c2e40;
-        background: #0d1520;
+        border-color: var(--border);
+        background: var(--surface);
     }
 
     .ops-flow {
         display: flex;
-        align-items: center;
-        gap: 8px;
-        flex-wrap: wrap;
+        flex-direction: column;
+        gap: 0;
+        margin-top: 4px;
     }
 
     .ops-flow-stage {
         display: flex;
         flex-direction: column;
-        align-items: center;
-        gap: 3px;
-        background: var(--bg);
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
+        align-items: flex-start;
+        gap: 2px;
         padding: 10px 14px;
-        min-width: 80px;
+        border-left: 3px solid var(--border);
     }
 
-    .ops-flow-gather  { border-color: #2563eb66; }
-    .ops-flow-enrich  { border-color: #16a34a66; }
-    .ops-flow-categorize { border-color: #9333ea66; }
-
-    .ops-flow-icon {
-        font-size: 1.2rem;
-        line-height: 1;
-    }
+    .ops-flow-gather      { border-left-color: #3b82f6; }
+    .ops-flow-enrich      { border-left-color: #22c55e; }
+    .ops-flow-categorize  { border-left-color: #a855f7; }
 
     .ops-flow-name {
         font-family: 'Nimbus Mono PS', 'Courier New', monospace;
-        font-size: 0.72rem;
+        font-size: 0.78rem;
         font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.06em;
+        letter-spacing: 0.08em;
         color: var(--text);
     }
 
+    .ops-flow-gather .ops-flow-name      { color: #3b82f6; }
+    .ops-flow-enrich .ops-flow-name      { color: #22c55e; }
+    .ops-flow-categorize .ops-flow-name  { color: #a855f7; }
+
     .ops-flow-detail {
+        font-size: 0.72rem;
+        color: var(--muted);
+    }
+
+    .ops-flow-sub {
         font-size: 0.68rem;
         color: var(--muted);
-        white-space: nowrap;
+        margin-top: 2px;
     }
 
     .ops-flow-arrow {
-        font-size: 1.1rem;
+        display: flex;
+        align-items: center;
+        padding: 2px 14px;
+        font-size: 0.75rem;
         color: var(--muted);
         flex-shrink: 0;
     }
