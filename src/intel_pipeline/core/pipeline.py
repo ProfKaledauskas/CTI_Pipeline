@@ -7,7 +7,7 @@ import time
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
-MIN_ARTICLE_DATE = datetime(2023, 1, 1, tzinfo=timezone.utc)
+MIN_ARTICLE_DATE = datetime(2025, 1, 1, tzinfo=timezone.utc)
 _TERMINAL_STATUSES = frozenset({"enriched", "filtered", "outdated"})
 
 from .articles import extract_article

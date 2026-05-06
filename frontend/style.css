@@ -1169,6 +1169,17 @@
         cursor: not-allowed;
     }
 
+    .priority-select {
+        background: var(--surface2);
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        padding: 2px 4px;
+        font-size: 0.8rem;
+        cursor: pointer;
+        width: 48px;
+    }
+
     /* ── Ops tab ─────────────────────────────────────────────────── */
     .ops-panel {
         padding: 20px 24px;

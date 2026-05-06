@@ -21,7 +21,7 @@ from pydantic import BaseModel
 
 from .. import config
 from ..db import get_connection
-from ..db.queries import purge_discards, mark_article_categorized
+from ..db.queries import purge_discards, mark_article_categorized, set_source_priority
 from ..utils import domain_from_url, base_url_from_url, normalize_url
 
 logger = logging.getLogger(__name__)
@@ -218,6 +218,7 @@ def list_sources():
             s.name,
             s.domain,
             s.base_url,
+            s.priority,
             s.last_sitemap_discovery_at,
             s.last_sitemap_discovery_error,
             COUNT(a.id)                                              AS article_count,
@@ -234,9 +235,9 @@ def list_sources():
              WHERE de.source_id = s.id AND de.last_error IS NOT NULL) AS endpoint_error_count
         FROM sources s
         LEFT JOIN articles a ON a.source_id = s.id
-        GROUP BY s.id, s.name, s.domain, s.base_url,
+        GROUP BY s.id, s.name, s.domain, s.base_url, s.priority,
                  s.last_sitemap_discovery_at, s.last_sitemap_discovery_error
-        ORDER BY s.name
+        ORDER BY s.priority ASC, s.name
     """
     try:
         with _get_conn() as conn:
@@ -524,6 +525,24 @@ def remove_source(source_id: int):
         raise HTTPException(status_code=500, detail="Database error")
 
     return {"deleted": source_id}
+
+
+@app.patch("/api/sources/{source_id}/priority")
+def update_source_priority(source_id: int, priority: int = Query(..., ge=1, le=10)):
+    """Set scan priority for a source (1 = highest, 10 = lowest)."""
+    try:
+        with _get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT id FROM sources WHERE id = %s", (source_id,))
+                if not cur.fetchone():
+                    raise HTTPException(status_code=404, detail="Source not found")
+            set_source_priority(conn, source_id, priority)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("DB error setting priority for source %d: %s", source_id, exc)
+        raise HTTPException(status_code=500, detail="Database error")
+    return {"source_id": source_id, "priority": priority}
 
 
 @app.post("/api/articles/purge-discards")

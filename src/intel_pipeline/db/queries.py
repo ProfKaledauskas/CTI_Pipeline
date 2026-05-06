@@ -100,6 +100,9 @@ def init_db(conn: psycopg.Connection) -> None:
 
     ALTER TABLE articles
     ADD COLUMN IF NOT EXISTS categories_reviewed BOOLEAN NOT NULL DEFAULT FALSE;
+
+    ALTER TABLE sources
+    ADD COLUMN IF NOT EXISTS priority SMALLINT NOT NULL DEFAULT 5;
     """
 
     with conn.cursor() as cur:
@@ -111,6 +114,15 @@ def get_source_by_id(conn: psycopg.Connection, source_id: int) -> dict | None:
         cur.execute("SELECT * FROM sources WHERE id = %s", (source_id,))
         row = cur.fetchone()
     return row
+
+
+def set_source_priority(conn: psycopg.Connection, source_id: int, priority: int) -> None:
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE sources SET priority = %s, updated_at = NOW() WHERE id = %s",
+            (priority, source_id),
+        )
+    conn.commit()
 
 
 def upsert_source(
@@ -449,24 +461,27 @@ def get_pending_articles(
     limit: int,
     source_id: int | None = None,
 ) -> list[dict]:
-    source_clause = "AND source_id = %s" if source_id is not None else ""
+    source_clause = "AND a.source_id = %s" if source_id is not None else ""
     limit_clause = "LIMIT %s" if limit > 0 else "LIMIT 50"
     query = f"""
-    SELECT *
-    FROM articles
-    WHERE article_text IS NULL
+    SELECT a.*
+    FROM articles a
+    LEFT JOIN sources s ON s.id = a.source_id
+    WHERE a.article_text IS NULL
       AND (
-          status = 'discovered'
+          a.status = 'discovered'
           OR (
-              status = 'error'
-              AND COALESCE(error, '') NOT LIKE %s
-              AND COALESCE(error, '') NOT LIKE %s
+              a.status = 'error'
+              AND COALESCE(a.error, '') NOT LIKE %s
+              AND COALESCE(a.error, '') NOT LIKE %s
             )
         )
       {source_clause}
-    ORDER BY COALESCE(published_at, first_seen_at) DESC NULLS LAST, id DESC
+    ORDER BY COALESCE(s.priority, 5) ASC,
+             COALESCE(a.published_at, a.first_seen_at) DESC NULLS LAST,
+             a.id DESC
     {limit_clause}
-    FOR UPDATE SKIP LOCKED
+    FOR UPDATE OF a SKIP LOCKED
     """
 
     params: list = ["HTTP 404%", "HTTP 410%"]
@@ -639,18 +654,20 @@ def get_uncategorized_articles(
     limit: int,
     source_id: int | None = None,
 ) -> list[dict]:
-    source_clause = "AND source_id = %s" if source_id is not None else ""
+    source_clause = "AND a.source_id = %s" if source_id is not None else ""
     limit_clause = "LIMIT %s" if limit > 0 else "LIMIT 50"
     query = f"""
-    SELECT id, title, summary, article_text, canonical_id
-    FROM articles
-    WHERE status = 'enriched'
-      AND categories_reviewed = FALSE
-      AND (categories_json IS NULL OR categories_json = 'null')
+    SELECT a.id, a.title, a.summary, a.article_text, a.canonical_id
+    FROM articles a
+    LEFT JOIN sources s ON s.id = a.source_id
+    WHERE a.status = 'enriched'
+      AND a.categories_reviewed = FALSE
+      AND (a.categories_json IS NULL OR a.categories_json = 'null')
       {source_clause}
-    ORDER BY COALESCE(published_at, first_seen_at) DESC NULLS LAST
+    ORDER BY COALESCE(s.priority, 5) ASC,
+             COALESCE(a.published_at, a.first_seen_at) DESC NULLS LAST
     {limit_clause}
-    FOR UPDATE SKIP LOCKED
+    FOR UPDATE OF a SKIP LOCKED
     """
     params: list = []
     if source_id is not None:

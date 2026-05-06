@@ -437,7 +437,7 @@ function switchTab(tab) {
 // ── Sources view ──────────────────────────────────────────────────────────
 async function loadSourcesView() {
     const tbody = document.getElementById("sourcesBody");
-    tbody.innerHTML = `<tr><td colspan="13" class="empty-state"><span class="spinner"></span></td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="14" class="empty-state"><span class="spinner"></span></td></tr>`;
 
     try {
         const r = await fetch("/api/sources");
@@ -448,7 +448,7 @@ async function loadSourcesView() {
             `${sources.length} source${sources.length !== 1 ? "s" : ""}`;
 
         if (!sources.length) {
-            tbody.innerHTML = `<tr><td colspan="13" class="empty-state">No sources registered.</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="14" class="empty-state">No sources registered.</td></tr>`;
             return;
         }
 
@@ -485,11 +485,19 @@ async function loadSourcesView() {
                     ? `<span class="health-badge health-ok">ok</span>`
                     : `<span class="health-badge health-none">pending</span>`;
 
+            const priority = s.priority ?? 5;
+            const priorityCell = `<select class="priority-select" data-id="${s.id}" onchange="setSourcePriority(${s.id}, this.value)">
+                ${[1,2,3,4,5,6,7,8,9,10].map(n =>
+                    `<option value="${n}"${n === priority ? " selected" : ""}>${n}</option>`
+                ).join("")}
+            </select>`;
+
             return `<tr>
                 <td>
                     <div class="src-name">${name}</div>
                     <div class="src-domain"><a href="${escHtml(s.base_url)}" target="_blank" rel="noopener">${domain}</a></div>
                 </td>
+                <td class="num">${priorityCell}</td>
                 <td class="num">${total}</td>
                 <td class="num" style="color:var(--green)">${enriched}</td>
                 <td class="num" style="color:var(--yellow)">${discovered}</td>
@@ -505,7 +513,16 @@ async function loadSourcesView() {
             </tr>`;
         }).join("");
     } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="13" class="empty-state" style="color:var(--red)">Failed to load: ${err.message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="14" class="empty-state" style="color:var(--red)">Failed to load: ${err.message}</td></tr>`;
+    }
+}
+
+async function setSourcePriority(id, priority) {
+    try {
+        const r = await fetch(`/api/sources/${id}/priority?priority=${priority}`, { method: "PATCH" });
+        if (!r.ok) { const d = await r.json(); alert(d.detail || "Failed to update priority."); }
+    } catch (err) {
+        alert("Network error: " + err.message);
     }
 }
 
