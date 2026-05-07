@@ -30,3 +30,8 @@ https://securelist.com/feed
 https://www.welivesecurity.com/en/rss/feed/
 https://unit42.paloaltonetworks.com/feed
 https://www.csis.org/rss.xml
+https://securityaffairs.com/feed
+https://therecord.media/feed
+https://www.infosecurity-magazine.com/rss/news/
+https://isc.sans.edu/rssfeed.xml
+https://www.cisa.gov/uscert/ncas/alerts.xml

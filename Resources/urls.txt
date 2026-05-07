@@ -21,25 +21,23 @@ https://www.schneier.com/ | https://www.schneier.com/feed/
 https://www.paloaltonetworks.com/blog/ | https://www.paloaltonetworks.com/blog/feed/
 https://levelblue.com/blogs | https://www.levelblue.com/blogs/levelblue-blog/rss.xml
 https://kyivindependent.com/ | https://kyivindependent.com/news-archive/rss/
+https://securityaffairs.com/ | https://securityaffairs.com/feed
+https://therecord.media/ | https://therecord.media/feed
+https://www.infosecurity-magazine.com/ | https://www.infosecurity-magazine.com/rss/news/
+https://isc.sans.edu/ | https://isc.sans.edu/rssfeed.xml
+https://www.cisa.gov/ | https://www.cisa.gov/uscert/ncas/alerts.xml
 
 [NO RSS FOUND]
 https://www.darktrace.com/
-https://therecord.media/
 https://packetstorm.news/
-https://securityaffairs.com/
-https://www.cisa.gov/
-https://www.infosecurity-magazine.com/
-https://www.ibm.com/think/security
-https://isc.sans.edu/diaryarchive.html
-https://therecord.media/news/cybercrime
 https://www.rubaltic.ru/
 https://cyberconflicts.cyberpeaceinstitute.org/threats/timeline
 https://attack.mitre.org/
 https://www.mandiant.com/
 https://strikeready.com/news/
 https://www.trustwave.com/en-us/
-https://easydmarc.com/
 https://www.congress.gov/crs-products
+https://www.ibm.com/think/security
 
 
 [ERROR / MANUAL CHECK NEEDED]
