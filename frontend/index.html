@@ -279,6 +279,18 @@
         </tbody>
       </table>
     </div>
+
+    <!-- Discovered Domains panel -->
+    <div class="discovered-panel">
+      <div class="discovered-header">
+        <span class="discovered-title">Discovered Domains</span>
+        <span class="discovered-subtitle">External domains cited in enriched articles — not yet tracked as sources</span>
+        <button class="btn btn-ghost btn-xs" onclick="loadDiscoveredDomains()">&#8635; Refresh</button>
+      </div>
+      <div id="discoveredBody" class="discovered-body">
+        <span style="color:var(--muted);font-size:0.82rem">Loading…</span>
+      </div>
+    </div>
   </div>
 </body>
 

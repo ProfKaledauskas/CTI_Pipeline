@@ -1,0 +1,161 @@
+import re
+from urllib.parse import urljoin, urlparse
+
+from lxml import etree
+
+# Domains that are noise: social, CDN, analytics, auth, legal boilerplate
+_BLOCKED_DOMAINS = {
+    # Social
+    "twitter.com", "x.com", "facebook.com", "instagram.com", "linkedin.com",
+    "youtube.com", "youtu.be", "tiktok.com", "pinterest.com", "reddit.com",
+    "t.me", "telegram.me", "whatsapp.com", "discord.com", "discord.gg",
+    "snapchat.com", "tumblr.com",
+    # Search / Google
+    "google.com", "google.co.uk", "googleapis.com", "googletagmanager.com",
+    "googleadservices.com", "googlesyndication.com", "bing.com", "yahoo.com",
+    "duckduckgo.com",
+    # CDN / tech infra
+    "cloudflare.com", "fastly.com", "akamai.com", "amazonaws.com",
+    "cdn.jsdelivr.net", "cdnjs.cloudflare.com", "unpkg.com",
+    "cloudfront.net", "azureedge.net",
+    # Analytics / tracking
+    "doubleclick.net", "adnxs.com", "scorecardresearch.com",
+    "quantserve.com", "parsely.com", "segment.com", "hotjar.com",
+    "newrelic.com", "datadog.com", "sentry.io",
+    # Link shorteners (opaque)
+    "bit.ly", "tinyurl.com", "ow.ly", "buff.ly", "rebrand.ly",
+    "short.io", "t.co",
+    # App stores / software dist
+    "play.google.com", "apps.apple.com", "github.com", "gitlab.com",
+    "pypi.org", "npmjs.com", "hub.docker.com",
+    # Legal / generic
+    "creativecommons.org", "opensource.org",
+    # Email / auth
+    "accounts.google.com", "login.microsoftonline.com", "auth0.com",
+    "okta.com",
+    # Wikipedia / reference (generic, low signal)
+    "wikipedia.org", "wikimedia.org",
+}
+
+# Path segments that indicate non-article pages
+_BLOCKED_PATH_FRAGMENTS = {
+    "/tag/", "/tags/", "/category/", "/categories/",
+    "/author/", "/authors/", "/page/", "/search",
+    "/feed", "/feeds/", "/rss", "/atom",
+    "/login", "/signup", "/register", "/subscribe",
+    "/advertise", "/about", "/contact", "/privacy", "/terms",
+    "/sitemap", "/wp-content/", "/wp-json/",
+    "javascript:", "mailto:", "tel:",
+}
+
+# File extensions that are not articles
+_BLOCKED_EXTENSIONS = {
+    ".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".ico",
+    ".pdf", ".zip", ".gz", ".tar", ".exe", ".dmg", ".apk",
+    ".mp4", ".mp3", ".avi", ".mov",
+    ".css", ".js", ".woff", ".woff2",
+    ".xml", ".json", ".rss", ".atom",
+}
+
+_MIN_ANCHOR_LEN = 3      # ignore empty/icon anchors
+_MAX_LINKS_PER_ARTICLE = 30
+
+
+def _domain(url: str) -> str:
+    return urlparse(url).netloc.lower().removeprefix("www.")
+
+
+def _is_noise(href: str, anchor: str) -> bool:
+    parsed = urlparse(href)
+
+    if parsed.scheme not in ("http", "https"):
+        return True
+
+    domain = parsed.netloc.lower().removeprefix("www.")
+    if not domain:
+        return True
+
+    if domain in _BLOCKED_DOMAINS:
+        return True
+
+    # Any subdomain of a blocked domain
+    if any(domain.endswith(f".{bd}") for bd in _BLOCKED_DOMAINS):
+        return True
+
+    path = parsed.path.lower()
+    ext = path.rsplit(".", 1)[-1] if "." in path.split("/")[-1] else ""
+    if f".{ext}" in _BLOCKED_EXTENSIONS:
+        return True
+
+    if any(frag in path for frag in _BLOCKED_PATH_FRAGMENTS):
+        return True
+
+    # Anchor text too short to be meaningful
+    if len(anchor.strip()) < _MIN_ANCHOR_LEN:
+        return True
+
+    return False
+
+
+def extract_outbound_links(html: str, article_url: str) -> list[dict]:
+    """Parse raw HTML and return cleaned external links.
+
+    Returns a list of dicts: {"url": str, "anchor": str, "domain": str}
+    Filters out same-domain links, noise domains, images, nav links, etc.
+    """
+    if not html:
+        return []
+
+    source_domain = _domain(article_url)
+
+    try:
+        parser = etree.HTMLParser(recover=True)
+        tree = etree.fromstring(html.encode("utf-8", errors="replace"), parser)
+    except Exception:
+        return []
+
+    seen_domains: set[str] = set()
+    seen_urls: set[str] = set()
+    results: list[dict] = []
+
+    for el in tree.iter("a"):
+        href = (el.get("href") or "").strip()
+        if not href:
+            continue
+
+        # Resolve relative URLs
+        try:
+            href = urljoin(article_url, href)
+        except Exception:
+            continue
+
+        # Strip fragment
+        parsed = urlparse(href)
+        href = parsed._replace(fragment="").geturl()
+
+        anchor = "".join(el.itertext()).strip()
+        # Collapse whitespace in anchor
+        anchor = re.sub(r"\s+", " ", anchor)[:200]
+
+        if _is_noise(href, anchor):
+            continue
+
+        domain = _domain(href)
+        if domain == source_domain:
+            continue
+
+        if href in seen_urls:
+            continue
+
+        seen_urls.add(href)
+        # Allow up to 3 links per external domain to show variety but avoid spam
+        domain_count = sum(1 for r in results if r["domain"] == domain)
+        if domain_count >= 3:
+            continue
+
+        results.append({"url": href, "anchor": anchor, "domain": domain})
+
+        if len(results) >= _MAX_LINKS_PER_ARTICLE:
+            break
+
+    return results

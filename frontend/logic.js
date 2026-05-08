@@ -264,6 +264,17 @@ function renderDetail(a) {
         ? `<div class="article-body">${escHtml(a.article_text)}</div>`
         : `<p style="color:var(--muted);font-size:0.82rem">Full text not yet extracted.</p>`;
 
+    // Cited sources / outbound links
+    const links = Array.isArray(a.outbound_links) ? a.outbound_links : [];
+    const linksHtml = links.length
+        ? `<div class="cited-links">${links.map(l =>
+            `<div class="cited-link">
+              <span class="cited-domain">${escHtml(l.domain)}</span>
+              <a class="cited-anchor" href="${escHtml(l.url)}" target="_blank" rel="noopener" title="${escHtml(l.url)}">${escHtml(l.anchor || l.url)}</a>
+            </div>`
+          ).join("")}</div>`
+        : `<p style="color:var(--muted);font-size:0.82rem">No outbound links extracted.</p>`;
+
     const cat = a.categories || {};
     const catChips = [
         ...(cat.countries || []).map(v => `<span class="chip chip-country">${escHtml(v)}</span>`),
@@ -320,6 +331,11 @@ function renderDetail(a) {
       <div class="detail-section">
         <h3>Threat Indicators</h3>
         ${indHtml}
+      </div>
+
+      <div class="detail-section">
+        <h3>Cited Sources</h3>
+        ${linksHtml}
       </div>
 
       <div class="detail-section">
@@ -519,6 +535,47 @@ async function loadSourcesView() {
         }).join("");
     } catch (err) {
         tbody.innerHTML = `<tr><td colspan="13" class="empty-state" style="color:var(--red)">Failed to load: ${err.message}</td></tr>`;
+    }
+    loadDiscoveredDomains();
+}
+
+async function loadDiscoveredDomains() {
+    const box = document.getElementById("discoveredBody");
+    if (!box) return;
+    box.innerHTML = `<span class="spinner"></span>`;
+    try {
+        const r = await fetch("/api/sources/discovered?limit=100");
+        if (!r.ok) throw new Error(r.statusText);
+        const rows = await r.json();
+        if (!rows.length) {
+            box.innerHTML = `<span style="color:var(--muted);font-size:0.82rem">No discovered domains yet. Domains cited in enriched articles will appear here.</span>`;
+            return;
+        }
+        box.innerHTML = rows.map(d => `
+            <div class="discovered-row">
+                <span class="discovered-domain">${escHtml(d.domain)}</span>
+                <span class="discovered-count" title="Times cited">${d.citation_count} citation${d.citation_count !== 1 ? "s" : ""}</span>
+                <a class="discovered-example" href="${escHtml(d.example_url)}" target="_blank" rel="noopener" title="${escHtml(d.example_url)}">${escHtml(d.example_anchor || d.example_url)}</a>
+                <button class="btn btn-xs" onclick="addDiscoveredSource('${escHtml(d.domain)}', 'https://${escHtml(d.domain)}')">+ Add as Source</button>
+            </div>`
+        ).join("");
+    } catch (err) {
+        box.innerHTML = `<span style="color:var(--red);font-size:0.82rem">Failed to load: ${escHtml(err.message)}</span>`;
+    }
+}
+
+async function addDiscoveredSource(domain, url) {
+    try {
+        const r = await fetch("/api/sources", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url, name: domain, source_type: "sitemap" }),
+        });
+        const data = await r.json();
+        if (!r.ok) { alert(data.detail || "Failed to add source."); return; }
+        await Promise.all([reloadSources(), loadSourcesView()]);
+    } catch (err) {
+        alert("Network error: " + err.message);
     }
 }
 

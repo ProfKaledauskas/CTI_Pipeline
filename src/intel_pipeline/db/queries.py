@@ -103,6 +103,9 @@ def init_db(conn: psycopg.Connection) -> None:
 
     ALTER TABLE sources
     ADD COLUMN IF NOT EXISTS priority SMALLINT NOT NULL DEFAULT 5;
+
+    ALTER TABLE articles
+    ADD COLUMN IF NOT EXISTS outbound_links_json TEXT;
     """
 
     with conn.cursor() as cur:
@@ -507,6 +510,7 @@ def mark_article_enriched(
     article_text: str,
     content_hash: str,
     indicators_json: str,
+    outbound_links_json: str = "[]",
 ) -> None:
     query = """
     UPDATE articles
@@ -516,6 +520,7 @@ def mark_article_enriched(
         article_text = %s,
         content_hash = %s,
         indicators_json = %s,
+        outbound_links_json = %s,
         fetched_at = NOW(),
         status = 'enriched',
         error = NULL
@@ -532,6 +537,7 @@ def mark_article_enriched(
                 article_text,
                 content_hash,
                 indicators_json,
+                outbound_links_json,
                 article_id,
             ),
         )
@@ -679,6 +685,37 @@ def get_uncategorized_articles(
         cur.execute(query, params)
         rows = cur.fetchall()
     return rows
+
+
+def get_cited_domains(conn: psycopg.Connection, limit: int = 100) -> list[dict]:
+    """Return external domains cited in enriched articles, ranked by citation count.
+
+    Only returns domains not already registered as sources.
+    """
+    query = """
+    WITH link_rows AS (
+        SELECT jsonb_array_elements(outbound_links_json::jsonb) AS lnk
+        FROM articles
+        WHERE outbound_links_json IS NOT NULL
+          AND outbound_links_json <> '[]'
+          AND status = 'enriched'
+    )
+    SELECT
+        lnk->>'domain'                        AS domain,
+        COUNT(*)                              AS citation_count,
+        MAX(lnk->>'url')                      AS example_url,
+        MAX(lnk->>'anchor')                   AS example_anchor
+    FROM link_rows
+    WHERE lnk->>'domain' IS NOT NULL
+      AND lnk->>'domain' NOT IN (SELECT domain FROM sources)
+    GROUP BY lnk->>'domain'
+    ORDER BY citation_count DESC
+    LIMIT %s
+    """
+    with conn.cursor() as cur:
+        cur.execute(query, (limit,))
+        rows = cur.fetchall()
+    return [dict(r) for r in rows]
 
 
 def mark_article_categorized(

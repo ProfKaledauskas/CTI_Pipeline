@@ -13,7 +13,7 @@ _TERMINAL_STATUSES = frozenset({"enriched", "filtered", "outdated"})
 from .articles import extract_article
 from .feeds import parse_feed
 from .sitemaps import discover_sitemap_endpoints, iter_sitemap_urls
-from ..analysis import article_filter_reason, sitemap_filter_reason, extract_indicators
+from ..analysis import article_filter_reason, sitemap_filter_reason, extract_indicators, extract_outbound_links
 from ..analysis.categories import extract_categories
 from ..analysis.cyber_gate import is_cyber_relevant
 from ..config import (
@@ -486,6 +486,7 @@ def _enrich_batch(pool, http_client: HttpClient, robots: RobotsCache, stop_event
                 )
 
             indicators = extract_indicators(text)
+            outbound_links = extract_outbound_links(html, article["url"])
             content_hash = sha256_text(text)
 
             with pool.connection() as conn:
@@ -535,8 +536,9 @@ def _enrich_batch(pool, http_client: HttpClient, robots: RobotsCache, stop_event
                     article_text=text,
                     content_hash=content_hash,
                     indicators_json=json_dump(indicators),
+                    outbound_links_json=json_dump(outbound_links),
                 )
-            logger.info("Enriched id=%s", article["id"])
+            logger.info("Enriched id=%s links=%s", article["id"], len(outbound_links))
             processed += 1
 
         except Exception as exc:
@@ -601,25 +603,26 @@ def _categorize_batch(pool, stop_event, source_id) -> int:
 # ---------------------------------------------------------------------------
 
 def _gather_loop(pool, http_client: HttpClient, robots: RobotsCache, stop_event: threading.Event, source_id, force: bool) -> None:
-    """Runs feed + sitemap ingestion on intervals until stop_event is set."""
-    logger.info("Gather loop started")
+    """Runs feed ingestion on intervals until stop_event is set.
+
+    Sitemap discovery and fetch are disabled until AI-based filtering and
+    relevance scoring are in place — sitemap ingestion produces too much
+    low-quality content without that gate.
+    """
+    logger.info("Gather loop started (feeds only; sitemaps disabled)")
     last_feed_run: float = 0.0
-    last_sitemap_discovery_run: float = 0.0
-    last_sitemap_fetch_run: float = 0.0
 
     while not stop_event.is_set():
         now = time.monotonic()
 
         feed_due = force or (now - last_feed_run >= FEED_FETCH_INTERVAL_SECONDS)
-        sitemap_discovery_due = force or (now - last_sitemap_discovery_run >= SITEMAP_DISCOVERY_INTERVAL_SECONDS)
-        sitemap_fetch_due = force or (now - last_sitemap_fetch_run >= SITEMAP_FETCH_INTERVAL_SECONDS)
 
         if feed_due:
             try:
                 with pool.connection() as conn:
                     if source_id is None:
                         register_feed_endpoints(conn)
-                        register_sitemap_sources(conn)
+                        # register_sitemap_sources(conn)  # disabled: sitemaps off
                     ingest_feeds(conn, http_client, stop_event, source_id=source_id, force=force)
                 last_feed_run = time.monotonic()
             except Exception:
@@ -628,35 +631,21 @@ def _gather_loop(pool, http_client: HttpClient, robots: RobotsCache, stop_event:
         if stop_event.is_set():
             break
 
-        if sitemap_discovery_due:
-            try:
-                with pool.connection() as conn:
-                    discover_sitemaps_for_sources(conn, http_client, stop_event, source_id=source_id, force=force)
-                last_sitemap_discovery_run = time.monotonic()
-            except Exception:
-                logger.exception("Gather loop error (sitemap discovery)")
+        # --- Sitemap discovery disabled ---
+        # if sitemap_discovery_due:
+        #     with pool.connection() as conn:
+        #         discover_sitemaps_for_sources(conn, http_client, stop_event, source_id=source_id, force=force)
 
-        if stop_event.is_set():
-            break
+        # --- Sitemap fetch disabled ---
+        # if sitemap_fetch_due:
+        #     with pool.connection() as conn:
+        #         ingest_sitemaps(conn, http_client, robots, stop_event, source_id=source_id, force=force)
 
-        if sitemap_fetch_due:
-            try:
-                with pool.connection() as conn:
-                    ingest_sitemaps(conn, http_client, robots, stop_event, source_id=source_id, force=force)
-                last_sitemap_fetch_run = time.monotonic()
-            except Exception:
-                logger.exception("Gather loop error (sitemap fetch)")
-
-        # Sleep until the next stage is due, checking stop_event every second
+        # Sleep until next feed run, checking stop_event every second
         now = time.monotonic()
         next_feed_in = max(0, FEED_FETCH_INTERVAL_SECONDS - (now - last_feed_run))
-        next_sitemap_discovery_in = max(0, SITEMAP_DISCOVERY_INTERVAL_SECONDS - (now - last_sitemap_discovery_run))
-        next_sitemap_fetch_in = max(0, SITEMAP_FETCH_INTERVAL_SECONDS - (now - last_sitemap_fetch_run))
-        sleep_total = int(min(next_feed_in, next_sitemap_discovery_in, next_sitemap_fetch_in))
-        logger.info(
-            "Gather idle — next feed in %ds, next sitemap fetch in %ds",
-            int(next_feed_in), int(next_sitemap_fetch_in),
-        )
+        sleep_total = int(next_feed_in)
+        logger.info("Gather idle — next feed in %ds", int(next_feed_in))
         elapsed = 0
         while elapsed < sleep_total and not stop_event.is_set():
             time.sleep(1)

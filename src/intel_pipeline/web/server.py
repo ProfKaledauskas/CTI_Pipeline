@@ -21,7 +21,7 @@ from pydantic import BaseModel
 
 from .. import config
 from ..db import get_connection
-from ..db.queries import purge_discards, mark_article_categorized, set_source_priority
+from ..db.queries import purge_discards, mark_article_categorized, set_source_priority, get_cited_domains
 from ..utils import domain_from_url, base_url_from_url, normalize_url
 
 logger = logging.getLogger(__name__)
@@ -418,15 +418,15 @@ def get_article(article_id: int):
         except Exception:
             pass
 
-    for json_field in ("indicators_json", "discovered_via_json", "discovery_sources_json", "categories_json"):
+    for json_field in ("indicators_json", "discovered_via_json", "discovery_sources_json", "categories_json", "outbound_links_json"):
         if article.get(json_field):
             try:
                 article[json_field.replace("_json", "")] = json.loads(article[json_field])
             except (json.JSONDecodeError, TypeError):
-                article[json_field.replace("_json", "")] = {}
+                article[json_field.replace("_json", "")] = {} if json_field != "outbound_links_json" else []
         else:
-            article[json_field.replace("_json", "")] = {}
-        del article[json_field]
+            article[json_field.replace("_json", "")] = {} if json_field != "outbound_links_json" else []
+        article.pop(json_field, None)
 
     for dt_field in (
         "published_at", "source_lastmod_at", "first_seen_at",
@@ -499,6 +499,18 @@ def add_source(body: AddSourceRequest):
             source[dt_field] = source[dt_field].isoformat()
 
     return {"source": source, "registered_as": source_type}
+
+
+@app.get("/api/sources/discovered")
+def list_discovered_domains(limit: int = Query(100, ge=1, le=500)):
+    """Return external domains cited in enriched articles that are not yet tracked sources."""
+    try:
+        with _get_conn() as conn:
+            rows = get_cited_domains(conn, limit=limit)
+    except Exception as exc:
+        logger.error("DB error fetching cited domains: %s", exc)
+        raise HTTPException(status_code=500, detail="Database error")
+    return rows
 
 
 @app.delete("/api/sources/{source_id}", status_code=200)
