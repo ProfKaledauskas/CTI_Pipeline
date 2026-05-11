@@ -140,7 +140,7 @@ def upsert_source(
     VALUES (%s, %s, %s)
     ON CONFLICT (domain)
     DO UPDATE SET
-        name = COALESCE(NULLIF(EXCLUDED.name, ''), sources.name),
+        name = EXCLUDED.name,
         base_url = COALESCE(NULLIF(EXCLUDED.base_url, ''), sources.base_url),
         updated_at = NOW()
     RETURNING *

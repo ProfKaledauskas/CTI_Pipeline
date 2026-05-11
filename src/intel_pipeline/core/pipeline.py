@@ -89,9 +89,32 @@ def _merge_json_list(existing_json: str | None, new_value: str) -> str:
     return json_dump(sorted(values))
 
 
-# Override feed-derived source names where the feed title is dynamic or unhelpful.
+# Override feed-derived source names where the feed title is generic, dynamic, or unhelpful.
 _FEED_NAME_OVERRIDES: dict[str, str] = {
+    "www.crowdstrike.com": "CrowdStrike Blog",
+    "crowdstrike.com": "CrowdStrike Blog",
+    "www.darktrace.com": "Darktrace Blog",
+    "darktrace.com": "Darktrace Blog",
+    "www.paloaltonetworks.com": "Palo Alto Networks Blog",
+    "paloaltonetworks.com": "Palo Alto Networks Blog",
+    "unit42.paloaltonetworks.com": "Palo Alto Unit 42",
+    "blog.talosintelligence.com": "Talos Intelligence Blog",
+    "www.microsoft.com": "Microsoft Security Blog",
+    "microsoft.com": "Microsoft Security Blog",
+    "research.checkpoint.com": "Check Point Research",
+    "www.welivesecurity.com": "ESET WeLiveSecurity",
+    "welivesecurity.com": "ESET WeLiveSecurity",
     "isc.sans.edu": "SANS Internet Storm Center",
+    "www.levelblue.com": "LevelBlue Blog",
+    "levelblue.com": "LevelBlue Blog",
+    "easydmarc.com": "EasyDMARC Blog",
+    "www.mandiant.com": "Mandiant Blog",
+    "mandiant.com": "Mandiant Blog",
+    "militarnyi.com": "Militarnyi",
+    "vsquare.org": "VSquare",
+    "gbhackers.com": "GBHackers",
+    "cnnpressroom.blogs.cnn.com": "CNN Security",
+    "kyivindependent.com": "Kyiv Independent",
 }
 
 
