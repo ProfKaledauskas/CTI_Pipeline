@@ -219,8 +219,6 @@ def list_sources():
             s.domain,
             s.base_url,
             s.priority,
-            s.last_sitemap_discovery_at,
-            s.last_sitemap_discovery_error,
             COUNT(a.id)                                              AS article_count,
             COUNT(a.id) FILTER (WHERE a.status = 'enriched')        AS enriched_count,
             COUNT(a.id) FILTER (WHERE a.status = 'discovered')      AS discovered_count,
@@ -234,11 +232,20 @@ def list_sources():
             (SELECT COUNT(*) FROM discovery_endpoints de
              WHERE de.source_id = s.id AND de.last_error IS NOT NULL) AS endpoint_error_count,
             (SELECT COUNT(*) FROM discovery_endpoints de
-             WHERE de.source_id = s.id AND de.endpoint_type = 'feed') AS feed_count
+             WHERE de.source_id = s.id AND de.endpoint_type = 'feed') AS feed_count,
+            (SELECT de.last_checked_at FROM discovery_endpoints de
+             WHERE de.source_id = s.id AND de.endpoint_type = 'feed'
+             ORDER BY de.last_checked_at DESC NULLS LAST LIMIT 1)   AS feed_last_checked_at,
+            (SELECT de.last_success_at FROM discovery_endpoints de
+             WHERE de.source_id = s.id AND de.endpoint_type = 'feed'
+             ORDER BY de.last_success_at DESC NULLS LAST LIMIT 1)   AS feed_last_success_at,
+            (SELECT de.last_error FROM discovery_endpoints de
+             WHERE de.source_id = s.id AND de.endpoint_type = 'feed'
+               AND de.last_error IS NOT NULL
+             ORDER BY de.last_checked_at DESC NULLS LAST LIMIT 1)   AS feed_last_error
         FROM sources s
         LEFT JOIN articles a ON a.source_id = s.id
-        GROUP BY s.id, s.name, s.domain, s.base_url, s.priority,
-                 s.last_sitemap_discovery_at, s.last_sitemap_discovery_error
+        GROUP BY s.id, s.name, s.domain, s.base_url, s.priority
         ORDER BY s.priority ASC, s.name
     """
     try:
@@ -253,7 +260,7 @@ def list_sources():
     result = []
     for row in rows:
         item = dict(row)
-        for dt_field in ("last_sitemap_discovery_at", "latest_article_at", "last_seen_at"):
+        for dt_field in ("latest_article_at", "last_seen_at", "feed_last_checked_at", "feed_last_success_at"):
             if item.get(dt_field):
                 item[dt_field] = item[dt_field].isoformat()
         result.append(item)
@@ -417,6 +424,9 @@ def get_article(article_id: int):
                 article["_text_from_canonical"] = True
         except Exception:
             pass
+
+    # Track whether categories have been processed (non-null in DB) before clearing the raw field
+    article["categories_processed"] = bool(article.get("categories_json"))
 
     for json_field in ("indicators_json", "discovered_via_json", "discovery_sources_json", "categories_json", "outbound_links_json"):
         if article.get(json_field):

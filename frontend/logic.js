@@ -287,7 +287,12 @@ function renderDetail(a) {
     const catHtml = `
         <div class="cat-header">
             <div class="indicator-chips" id="catChipsDisplay">
-                ${catChips.length ? catChips.join("") : `<span style="color:var(--muted);font-size:0.82rem">Not yet categorized.</span>`}
+                ${catChips.length
+                    ? catChips.join("")
+                    : a.categories_processed
+                        ? `<span style="color:var(--muted);font-size:0.82rem">No categories matched.</span>`
+                        : `<span style="color:var(--muted);font-size:0.82rem">Pending categorization.</span>`
+                }
             </div>
             <div style="display:flex;align-items:center;gap:8px;margin-top:6px">
                 ${reviewedNote}
@@ -496,11 +501,22 @@ async function loadSourcesView() {
                 ? `${endpoints} <span style="color:var(--red);font-size:0.72rem">(${endpointErrors} err)</span>`
                 : `${endpoints}`;
 
-            const sitemapHealth = s.last_sitemap_discovery_error
-                ? `<span class="health-badge health-err" title="${escHtml(s.last_sitemap_discovery_error)}">error</span>`
-                : s.last_sitemap_discovery_at
-                    ? `<span class="health-badge health-ok">ok</span>`
-                    : `<span class="health-badge health-none">pending</span>`;
+            let feedHealth;
+            if ((s.feed_count || 0) === 0) {
+                feedHealth = `<span class="health-badge health-none" title="No feed endpoints registered">no feed</span>`;
+            } else if (s.feed_last_error) {
+                const checkedAgo = s.feed_last_checked_at
+                    ? ` · checked ${_timeAgo(s.feed_last_checked_at)}`
+                    : "";
+                feedHealth = `<span class="health-badge health-err" title="${escHtml(s.feed_last_error)}${checkedAgo}">error</span>`;
+            } else if (s.feed_last_success_at) {
+                const ago = _timeAgo(s.feed_last_success_at);
+                feedHealth = `<span class="health-badge health-ok" title="Last success: ${escHtml(s.feed_last_success_at)}">ok · ${ago}</span>`;
+            } else if (s.feed_last_checked_at) {
+                feedHealth = `<span class="health-badge health-none" title="Checked ${escHtml(s.feed_last_checked_at)}, no success yet">checked</span>`;
+            } else {
+                feedHealth = `<span class="health-badge health-none">pending</span>`;
+            }
 
             const priority = s.priority ?? 5;
             const priorityCell = `<select class="priority-select" data-id="${s.id}" onchange="setSourcePriority(${s.id}, this.value)">
@@ -529,7 +545,7 @@ async function loadSourcesView() {
                 <td class="num">${endpointCell}</td>
                 <td class="date-cell">${latestArticle}</td>
                 <td class="date-cell">${lastSeen}</td>
-                <td>${sitemapHealth}</td>
+                <td>${feedHealth}</td>
                 <td><button class="btn-remove" onclick="deleteSource(${s.id}, &quot;${escHtml(s.name || s.domain)}&quot;)" title="Remove source">&times;</button></td>
             </tr>`;
         }).join("");
@@ -1031,6 +1047,15 @@ function updateOpsUI(status) {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────
+function _timeAgo(isoStr) {
+    if (!isoStr) return "never";
+    const secs = Math.floor((Date.now() - new Date(isoStr).getTime()) / 1000);
+    if (secs < 60) return `${secs}s ago`;
+    if (secs < 3600) return `${Math.floor(secs / 60)}m ago`;
+    if (secs < 86400) return `${Math.floor(secs / 3600)}h ago`;
+    return `${Math.floor(secs / 86400)}d ago`;
+}
+
 function escHtml(str) {
     if (!str) return "";
     return String(str)

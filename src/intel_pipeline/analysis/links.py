@@ -35,6 +35,20 @@ _BLOCKED_DOMAINS = {
     "okta.com",
     # Wikipedia / reference (generic, low signal)
     "wikipedia.org", "wikimedia.org",
+    # WordPress theme / plugin CDNs (appear in page boilerplate, not content)
+    "bavotasan.com", "wpengine.com", "themes.com",
+    "wp.com", "wordpress.com", "wordpress.org",
+    "gravatar.com", "akismet.com",
+    # Cookie / privacy compliance registries (GDPR boilerplate)
+    "cookiedatabase.org", "cookiebot.com", "cookiepro.com",
+    "onetrust.com", "trustarc.com", "iubenda.com",
+    # Generic news aggregators that add no source signal
+    "feedly.com", "flipboard.com", "pocket.com", "instapaper.com",
+    # Archive / cache proxies
+    "web.archive.org", "archive.org", "archive.ph", "archive.is",
+    "webcache.googleusercontent.com",
+    # Generic paywalled or subscription walls
+    "medium.com", "substack.com",
 }
 
 # Path segments that indicate non-article pages
@@ -58,7 +72,20 @@ _BLOCKED_EXTENSIONS = {
 }
 
 _MIN_ANCHOR_LEN = 3      # ignore empty/icon anchors
+_MIN_ANCHOR_WORDS = 2    # require at least 2 words — filters "More →", "Click here", etc.
 _MAX_LINKS_PER_ARTICLE = 30
+
+# Anchor phrases that are pure navigation / boilerplate regardless of length
+_BLOCKED_ANCHOR_PHRASES = {
+    "read more", "more →", "more", "click here", "here", "learn more",
+    "source", "link", "visit", "view", "see more", "full article",
+    "original article", "continue reading", "read the full", "full story",
+    "read article", "via", "via:", "original", "permalink",
+    "read more about these purposes", "manage consent", "cookie settings",
+    "privacy policy", "terms of service", "terms of use", "cookie policy",
+    "subscribe", "newsletter", "sign up", "log in", "login",
+    "back to top", "share", "tweet", "follow us",
+}
 
 
 def _domain(url: str) -> str:
@@ -91,7 +118,19 @@ def _is_noise(href: str, anchor: str) -> bool:
         return True
 
     # Anchor text too short to be meaningful
-    if len(anchor.strip()) < _MIN_ANCHOR_LEN:
+    anchor_stripped = anchor.strip()
+    if len(anchor_stripped) < _MIN_ANCHOR_LEN:
+        return True
+
+    # Require at least 2 words — blocks "More →", "Source", "Here", etc.
+    if len(anchor_stripped.split()) < _MIN_ANCHOR_WORDS:
+        return True
+
+    # Blocked boilerplate anchor phrases (case-insensitive exact match)
+    anchor_lower = anchor_stripped.lower()
+    # Strip trailing arrows/punctuation for matching
+    anchor_norm = anchor_lower.rstrip(" →>·—-").strip()
+    if anchor_norm in _BLOCKED_ANCHOR_PHRASES or anchor_lower in _BLOCKED_ANCHOR_PHRASES:
         return True
 
     return False
