@@ -35,12 +35,6 @@
         <label class="modal-label">URL <span style="color:var(--muted);font-size:0.75rem">(feed URL or site base URL)</span></label>
         <input id="addSourceUrl" class="modal-input" type="url" placeholder="https://example.com/feed.xml" />
 
-        <label class="modal-label" style="margin-top:12px">Type</label>
-        <select id="addSourceType" class="modal-input">
-          <option value="feed">Feed (RSS / Atom)</option>
-          <option value="sitemap">Sitemap-only site</option>
-        </select>
-
         <label class="modal-label" style="margin-top:12px">Name <span style="color:var(--muted);font-size:0.75rem">(optional)</span></label>
         <input id="addSourceName" class="modal-input" type="text" placeholder="e.g. Krebs on Security" />
 
@@ -142,7 +136,7 @@
               <div class="ops-flow">
                 <div class="ops-flow-stage ops-flow-gather">
                   <span class="ops-flow-name">GATHER</span>
-                  <span class="ops-flow-detail">feeds + sitemaps</span>
+                  <span class="ops-flow-detail">feeds</span>
                   <span class="ops-flow-sub">1 thread</span>
                 </div>
                 <div class="ops-flow-arrow">&#8595;</div>

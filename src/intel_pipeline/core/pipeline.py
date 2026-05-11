@@ -12,8 +12,7 @@ _TERMINAL_STATUSES = frozenset({"enriched", "filtered", "outdated"})
 
 from .articles import extract_article
 from .feeds import parse_feed
-from .sitemaps import discover_sitemap_endpoints, iter_sitemap_urls
-from ..analysis import article_filter_reason, sitemap_filter_reason, extract_indicators, extract_outbound_links
+from ..analysis import article_filter_reason, extract_indicators, extract_outbound_links
 from ..analysis.categories import extract_categories
 from ..analysis.cyber_gate import is_cyber_relevant
 from ..config import (
@@ -23,14 +22,9 @@ from ..config import (
     FEED_FETCH_INTERVAL_SECONDS,
     FEED_FILE,
     IMPERSONATE,
-    MAX_PLAINTEXT_URLS_PER_SITEMAP,
-    MAX_SITEMAP_URLS_PER_SOURCE,
     MIN_ARTICLE_LENGTH,
     MIN_SECONDS_BETWEEN_REQUESTS_PER_DOMAIN,
     REQUEST_TIMEOUT,
-    SITEMAP_DISCOVERY_INTERVAL_SECONDS,
-    SITEMAP_FETCH_INTERVAL_SECONDS,
-    SITEMAP_SOURCE_FILE,
 )
 from ..db import (
     find_duplicate_primary,
@@ -41,7 +35,6 @@ from ..db import (
     get_source_by_id,
     init_db,
     list_endpoints_due,
-    list_sources_due_for_sitemap_discovery,
     mark_article_categorized,
     mark_article_duplicate,
     mark_article_enriched,
@@ -51,8 +44,6 @@ from ..db import (
     get_uncategorized_articles,
     mark_endpoint_error,
     mark_endpoint_success,
-    mark_source_sitemap_discovery_error,
-    mark_source_sitemap_discovery_success,
     upsert_article,
     upsert_endpoint,
     upsert_source,
@@ -98,10 +89,16 @@ def _merge_json_list(existing_json: str | None, new_value: str) -> str:
     return json_dump(sorted(values))
 
 
+# Override feed-derived source names where the feed title is dynamic or unhelpful.
+_FEED_NAME_OVERRIDES: dict[str, str] = {
+    "isc.sans.edu": "SANS Internet Storm Center",
+}
+
+
 def _ensure_source(conn, url: str, name: str | None = None) -> dict:
     domain = domain_from_url(url)
     base_url = base_url_from_url(url)
-    source_name = name or domain
+    source_name = _FEED_NAME_OVERRIDES.get(domain) or name or domain
     return upsert_source(conn, domain=domain, base_url=base_url, name=source_name)
 
 
@@ -152,23 +149,6 @@ def register_feed_endpoints(conn) -> None:
         count += 1
 
     logger.info("Registered %s feed endpoints", count)
-
-
-def register_sitemap_sources(conn) -> None:
-    if not SITEMAP_SOURCE_FILE.exists():
-        logger.warning("Sitemap source file not found: %s", SITEMAP_SOURCE_FILE)
-        return
-
-    site_urls = [normalize_url(item) for item in load_nonempty_lines(SITEMAP_SOURCE_FILE)]
-    count = 0
-
-    for site_url in site_urls:
-        if not site_url:
-            continue
-        _ensure_source(conn, url=site_url)
-        count += 1
-
-    logger.info("Registered %s sitemap-only sources", count)
 
 
 def ingest_feeds(conn, http_client: HttpClient, stop_event=None, source_id: int | None = None, force: bool = False) -> None:
@@ -267,149 +247,6 @@ def ingest_feeds(conn, http_client: HttpClient, stop_event=None, source_id: int 
         except Exception as exc:
             mark_endpoint_error(conn, endpoint["id"], str(exc))
             logger.exception("Feed failed: %s", endpoint["url"])
-
-
-def discover_sitemaps_for_sources(conn, http_client: HttpClient, stop_event=None, source_id: int | None = None, force: bool = False) -> None:
-    interval = 0 if force else SITEMAP_DISCOVERY_INTERVAL_SECONDS
-    sources = list_sources_due_for_sitemap_discovery(
-        conn, interval, source_id=source_id,
-    )
-    logger.info("Sources due for sitemap discovery: %s", len(sources))
-
-    for source in sources:
-        if stop_event and stop_event.is_set():
-            logger.info("Stop requested — aborting sitemap discovery")
-            return
-        logger.info("Discovering sitemaps for source: %s", source["domain"])
-
-        try:
-            sitemap_urls = discover_sitemap_endpoints(http_client, source["base_url"])
-
-            kept = 0
-            skipped = 0
-
-            for sitemap_url in sitemap_urls:
-                filter_reason = sitemap_filter_reason(sitemap_url, source["domain"])
-                if filter_reason:
-                    skipped += 1
-                    continue
-                upsert_endpoint(
-                    conn, endpoint_type="sitemap", url=sitemap_url, source_id=source["id"],
-                )
-                kept += 1
-
-            mark_source_sitemap_discovery_success(conn, source["id"])
-            logger.info(
-                "Sitemap discovery complete: %s | found=%s | kept=%s | skipped=%s",
-                source["domain"], len(sitemap_urls), kept, skipped,
-            )
-
-        except Exception as exc:
-            mark_source_sitemap_discovery_error(conn, source["id"], str(exc))
-            logger.exception("Sitemap discovery failed for %s: %s", source["domain"], exc)
-
-
-def ingest_sitemaps(conn, http_client: HttpClient, robots: RobotsCache, stop_event=None, source_id: int | None = None, force: bool = False) -> None:
-    interval = 0 if force else SITEMAP_FETCH_INTERVAL_SECONDS
-    endpoints = list_endpoints_due(conn, "sitemap", interval, source_id=source_id)
-    logger.info("Due sitemap endpoints: %s", len(endpoints))
-
-    for endpoint in endpoints:
-        if stop_event and stop_event.is_set():
-            logger.info("Stop requested — aborting sitemap ingestion")
-            return
-        logger.info("Fetching sitemap: %s", endpoint["url"])
-
-        try:
-            items = iter_sitemap_urls(
-                http_client,
-                endpoint["url"],
-                MAX_SITEMAP_URLS_PER_SOURCE,
-                MAX_PLAINTEXT_URLS_PER_SITEMAP,
-                min_date=MIN_ARTICLE_DATE,
-                sitemap_filter_fn=sitemap_filter_reason,
-                source_domain=domain_from_url(endpoint["url"]),
-            )
-
-            saved = 0
-            skipped_irrelevant = 0
-
-            endpoint_source = (
-                get_source_by_id(conn, endpoint["source_id"])
-                if endpoint["source_id"] is not None
-                else None
-            )
-            source_domain = (
-                endpoint_source["domain"]
-                if endpoint_source
-                else domain_from_url(endpoint["url"])
-            )
-
-            candidate_items = []
-            ep_source_id = endpoint["source_id"]
-            for item in items:
-                if not is_probably_content_url(item.url):
-                    continue
-                if item.lastmod_at and item.lastmod_at < MIN_ARTICLE_DATE:
-                    skipped_irrelevant += 1
-                    continue
-                if not robots.is_allowed(item.url):
-                    logger.debug("robots.txt disallows sitemap article: %s", item.url)
-                    skipped_irrelevant += 1
-                    continue
-                filter_reason = article_filter_reason(item.url, None, None, source_domain)
-                if filter_reason:
-                    skipped_irrelevant += 1
-                    continue
-                candidate_items.append(item)
-
-            if ep_source_id is None and candidate_items:
-                source = _ensure_source(conn, candidate_items[0].url)
-                ep_source_id = source["id"]
-                source_domain = source["domain"]
-                upsert_endpoint(
-                    conn,
-                    endpoint_type="sitemap",
-                    url=endpoint["url"],
-                    source_id=ep_source_id,
-                )
-
-            existing_map = get_articles_by_urls_batch(conn, [i.url for i in candidate_items])
-
-            for item in candidate_items:
-                existing = existing_map.get(item.url)
-                if existing and existing["status"] in _TERMINAL_STATUSES:
-                    skipped_irrelevant += 1
-                    continue
-                discovered_via_json = _merge_json_list(
-                    existing["discovered_via_json"] if existing else None, "sitemap",
-                )
-                discovery_sources_json = _merge_json_list(
-                    existing["discovery_sources_json"] if existing else None,
-                    endpoint["url"],
-                )
-                upsert_article(
-                    conn,
-                    source_id=ep_source_id,
-                    url=item.url,
-                    title=None,
-                    summary=None,
-                    published_at=None,
-                    source_lastmod_at=item.lastmod_at,
-                    discovered_via_json=discovered_via_json,
-                    discovery_sources_json=discovery_sources_json,
-                )
-                saved += 1
-
-            mark_endpoint_success(conn, endpoint["id"])
-            logger.info(
-                "Sitemap done: %s | parsed=%s | saved=%s | skipped=%s",
-                endpoint["url"], len(items), saved, skipped_irrelevant,
-            )
-
-        except Exception as exc:
-            mark_endpoint_error(conn, endpoint["id"], str(exc))
-            logger.exception("Sitemap failed: %s", endpoint["url"])
 
 
 # ---------------------------------------------------------------------------
@@ -603,13 +440,8 @@ def _categorize_batch(pool, stop_event, source_id) -> int:
 # ---------------------------------------------------------------------------
 
 def _gather_loop(pool, http_client: HttpClient, robots: RobotsCache, stop_event: threading.Event, source_id, force: bool) -> None:
-    """Runs feed ingestion on intervals until stop_event is set.
-
-    Sitemap discovery and fetch are disabled until AI-based filtering and
-    relevance scoring are in place — sitemap ingestion produces too much
-    low-quality content without that gate.
-    """
-    logger.info("Gather loop started (feeds only; sitemaps disabled)")
+    """Runs feed ingestion on intervals until stop_event is set."""
+    logger.info("Gather loop started")
     last_feed_run: float = 0.0
 
     while not stop_event.is_set():
@@ -622,7 +454,6 @@ def _gather_loop(pool, http_client: HttpClient, robots: RobotsCache, stop_event:
                 with pool.connection() as conn:
                     if source_id is None:
                         register_feed_endpoints(conn)
-                        # register_sitemap_sources(conn)  # disabled: sitemaps off
                     ingest_feeds(conn, http_client, stop_event, source_id=source_id, force=force)
                 last_feed_run = time.monotonic()
             except Exception:
@@ -630,16 +461,6 @@ def _gather_loop(pool, http_client: HttpClient, robots: RobotsCache, stop_event:
 
         if stop_event.is_set():
             break
-
-        # --- Sitemap discovery disabled ---
-        # if sitemap_discovery_due:
-        #     with pool.connection() as conn:
-        #         discover_sitemaps_for_sources(conn, http_client, stop_event, source_id=source_id, force=force)
-
-        # --- Sitemap fetch disabled ---
-        # if sitemap_fetch_due:
-        #     with pool.connection() as conn:
-        #         ingest_sitemaps(conn, http_client, robots, stop_event, source_id=source_id, force=force)
 
         # Sleep until next feed run, checking stop_event every second
         now = time.monotonic()
@@ -703,7 +524,6 @@ def run_pipeline(
         init_db(bootstrap_conn)
         if stage in (None, "ingest") and source_id is None:
             register_feed_endpoints(bootstrap_conn)
-            register_sitemap_sources(bootstrap_conn)
     finally:
         bootstrap_conn.close()
 

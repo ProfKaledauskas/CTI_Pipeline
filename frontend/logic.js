@@ -355,7 +355,7 @@ function renderDetail(a) {
 
 const CAT_TAXONOMY = {
     countries: ["Afghanistan","Argentina","Australia","Austria","Azerbaijan","Bangladesh","Belarus","Belgium","Brazil","Bulgaria","Canada","China","Colombia","Czech Republic","Denmark","Egypt","Ethiopia","Finland","France","Georgia","Germany","Greece","Hungary","India","Indonesia","Iran","Iraq","Israel","Italy","Japan","Kazakhstan","Kenya","Lebanon","Malaysia","Mexico","Morocco","Netherlands","New Zealand","Nigeria","North Korea","Norway","Pakistan","Philippines","Poland","Portugal","Romania","Russia","Saudi Arabia","Serbia","Singapore","South Africa","South Korea","Spain","Sweden","Switzerland","Syria","Taiwan","Thailand","Turkey","Ukraine","United Arab Emirates","United Kingdom","United States","Vietnam"],
-    sectors: ["Critical Infrastructure","Defense","Education","Energy","Financial","Government","Healthcare","Logistics","Technology","Telecommunications"],
+    sectors: ["Chemical","Commercial Facilities","Communications","Critical Manufacturing","Dams","Defense Industrial Base","Emergency Services","Energy","Financial Services","Food and Agriculture","Government Facilities","Healthcare and Public Health","Information Technology","Nuclear Reactors, Materials, and Waste","Transportation Systems","Water and Wastewater Systems"],
     groups: ["8Base","APT1","APT10","APT15","APT28","APT29","APT3","APT31","APT32","APT33","APT34","APT35","APT36","APT37","APT38","APT39","APT40","APT41","Agrius","Akira","Andariel","Anonymous","BianLian","BlackCat","BlackMatter","Bluenoroff","CARBON SPIDER","Callisto","Cl0p","Conti","Cyber Av3ngers","FIN7","FIN8","Gamaredon","GhostSec","Hafnium","Hive","INDRIK SPIDER","IT Army of Ukraine","KillNet","Kimsuky","Lapsus$","Lazarus Group","LockBit","Medusa","Mustang Panda","MuddyWater","NoName057(16)","Play","Predatory Sparrow","REvil","Rhysida","Royal","Salt Typhoon","Sandworm","Scattered Spider","SideWinder","SiegedSec","Turla","Vice Society","Volt Typhoon","Qilin"],
 };
 
@@ -525,10 +525,9 @@ async function loadSourcesView() {
                 ).join("")}
             </select>`;
 
-            const hasFeed = (s.feed_count || 0) > 0;
-            const feedBadge = hasFeed
+            const feedBadge = (s.feed_count || 0) > 0
                 ? `<span class="src-type-badge src-type-rss">RSS</span>`
-                : `<span class="src-type-badge src-type-sitemap">Sitemap</span>`;
+                : ``;
 
             return `<tr>
                 <td>
@@ -585,7 +584,7 @@ async function addDiscoveredSource(domain, url) {
         const r = await fetch("/api/sources", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ url, name: domain, source_type: "sitemap" }),
+            body: JSON.stringify({ url, name: domain }),
         });
         const data = await r.json();
         if (!r.ok) { alert(data.detail || "Failed to add source."); return; }
@@ -770,7 +769,6 @@ function closeAddSource(e) {
 async function submitAddSource() {
     const url = document.getElementById("addSourceUrl").value.trim();
     const name = document.getElementById("addSourceName").value.trim();
-    const source_type = document.getElementById("addSourceType").value;
     const msg = document.getElementById("addSourceMsg");
     const btn = document.getElementById("addSourceSubmit");
 
@@ -789,7 +787,7 @@ async function submitAddSource() {
         const r = await fetch("/api/sources", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ url, name, source_type }),
+            body: JSON.stringify({ url, name }),
         });
         const data = await r.json();
         if (!r.ok) {

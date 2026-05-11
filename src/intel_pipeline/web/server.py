@@ -451,19 +451,14 @@ def get_article(article_id: int):
 class AddSourceRequest(BaseModel):
     url: str
     name: Optional[str] = None
-    source_type: str = "feed"  # "feed" or "sitemap"
 
 
 @app.post("/api/sources", status_code=201)
 def add_source(body: AddSourceRequest):
-    """Register a new feed or sitemap-only source."""
+    """Register a new feed source."""
     url = normalize_url(body.url.strip())
     if not url:
         raise HTTPException(status_code=400, detail="URL is required")
-
-    source_type = body.source_type.strip().lower()
-    if source_type not in ("feed", "sitemap"):
-        raise HTTPException(status_code=400, detail="source_type must be 'feed' or 'sitemap'")
 
     domain = domain_from_url(url)
     base_url = base_url_from_url(url)
@@ -492,13 +487,7 @@ def add_source(body: AddSourceRequest):
             with conn.cursor() as cur:
                 cur.execute(upsert_source_sql, (name, domain, base_url))
                 source = dict(cur.fetchone())
-
-                if source_type == "feed":
-                    cur.execute(upsert_endpoint_sql, (source["id"], "feed", url))
-                else:
-                    # sitemap-only: register the base URL as source; sitemap discovery happens next pipeline run
-                    pass
-
+                cur.execute(upsert_endpoint_sql, (source["id"], "feed", url))
             conn.commit()
     except Exception as exc:
         logger.error("DB error adding source: %s", exc)
@@ -508,7 +497,7 @@ def add_source(body: AddSourceRequest):
         if source.get(dt_field):
             source[dt_field] = source[dt_field].isoformat()
 
-    return {"source": source, "registered_as": source_type}
+    return {"source": source, "registered_as": "feed"}
 
 
 @app.get("/api/sources/discovered")
