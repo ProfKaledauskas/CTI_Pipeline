@@ -23,10 +23,11 @@
     }
 
     body {
-        font-family: Charter, 'Bitstream Charter', 'Sitka Text', Cambria, serif;        
+        font-family: 'Inter', system-ui, -apple-system, sans-serif;
         background: var(--bg);
         color: var(--text);
         min-height: 100vh;
+        -webkit-font-smoothing: antialiased;
     }
 
     /* ── Layout ───────────────────────────────────────────────────── */
@@ -45,12 +46,13 @@
     }
 
     header h1 {
-        font-family: 'Nimbus Mono PS', 'Courier New', monospace;       
+        font-family: 'Inter', system-ui, -apple-system, sans-serif;       
         font-size: 2rem;
         font-weight: 600;
         color: var(--accent);
         white-space: nowrap;
         letter-spacing: 0.1rem;
+        border-bottom: 1px solid var(--border);
     }
 
     .header-search {
@@ -77,7 +79,7 @@
     }
 
     .btn {
-        font-family: 'Nimbus Mono PS', 'Courier New', monospace;
+        font-family: 'Inter', system-ui, -apple-system, sans-serif;
         background: var(--accent);
         color: #fff;
         border: none;
@@ -106,13 +108,13 @@
     }
 
     .stats-bar {
-        font-family: 'Nimbus Mono PS', 'Courier New', monospace;
+        font-family: 'JetBrains Mono', 'Nimbus Mono PS', 'Courier New', monospace;
         background: var(--surface);
         border-bottom: 1px solid var(--border);
         padding: 8px 24px;
         display: flex;
         gap: 20px;
-        font-size: 0.8rem;
+        font-size: 0.85rem;
         color: var(--muted);
         justify-content: center;
     }
@@ -155,6 +157,29 @@
         color-scheme: dark;
     }
 
+    .feed-filter-input {
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        color: var(--text);
+        padding: 5px 10px;
+        font-size: 0.82rem;
+        font-family: inherit;
+        outline: none;
+        width: 160px;
+        transition: border-color 0.15s, width 0.2s;
+    }
+
+    .feed-filter-input:focus {
+        border-color: var(--accent2);
+        width: 220px;
+    }
+
+    .feed-filter-input::placeholder {
+        color: var(--muted);
+        opacity: 0.6;
+    }
+
     .feed-label {
         font-family: 'Nimbus Mono PS', 'Courier New', monospace;
         font-size: 0.82rem;
@@ -191,18 +216,21 @@
         border: 1px solid var(--border);
         border-radius: var(--radius);
         padding: 14px 16px;
-        margin-bottom: 10px;
+        margin-bottom: 8px;
         cursor: pointer;
-        transition: border-color 0.15s, background 0.1s;
+        transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
     }
 
     .article-card:hover {
-        border-color: var(--accent2);
+        border-color: #58a6ff88;
+        background: #161d2e;
+        box-shadow: 0 2px 8px rgba(88,166,255,0.07);
     }
 
     .article-card.active {
         border-color: var(--accent2);
-        background: #1c2230;
+        background: #162032;
+        box-shadow: 0 2px 12px rgba(88,166,255,0.12);
     }
 
     .card-header {
@@ -222,14 +250,17 @@
 
     .dot-enriched {
         background: var(--green);
+        box-shadow: 0 0 5px var(--green);
     }
 
     .dot-discovered {
         background: var(--yellow);
+        box-shadow: 0 0 5px var(--yellow);
     }
 
     .dot-error {
         background: var(--red);
+        box-shadow: 0 0 5px var(--red);
     }
 
     .dot-filtered {
@@ -238,6 +269,7 @@
 
     .dot-outdated {
         background: var(--orange);
+        box-shadow: 0 0 5px var(--orange);
     }
 
     .card-title {
@@ -306,17 +338,20 @@
 
     .chip-country {
         color: #4ade80;
-        border-color: #4ade80;
+        border-color: #4ade8055;
+        background: #4ade8015;
     }
 
     .chip-sector {
         color: #c084fc;
-        border-color: #c084fc;
+        border-color: #c084fc55;
+        background: #c084fc15;
     }
 
     .chip-group {
         color: #fb923c;
-        border-color: #fb923c;
+        border-color: #fb923c55;
+        background: #fb923c15;
     }
 
     .chip-more {
@@ -422,23 +457,35 @@
     }
 
     .detail-title {
-        font-size: 1.1rem;
+        font-family: 'Playfair Display', Georgia, 'Times New Roman', serif;
+        font-size: 1.25rem;
         font-weight: 700;
-        color: var(--text);
+        color: #e6edf3;
         line-height: 1.4;
-        margin-bottom: 10px;
+        margin-bottom: 12px;
+        letter-spacing: 0.02em;
     }
 
     .detail-meta {
-        font-family: 'Nimbus Mono PS', 'Courier New', monospace;
-        font-size: 0.78rem;
+        font-family: 'JetBrains Mono', 'Nimbus Mono PS', 'Courier New', monospace;
+        font-size: 0.74rem;
         color: var(--muted);
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-        margin-bottom: 14px;
-        padding-bottom: 14px;
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 3px 12px;
+        margin-bottom: 16px;
+        padding-bottom: 16px;
         border-bottom: 1px solid var(--border);
+    }
+
+    .detail-meta span {
+        display: contents;
+    }
+
+    .detail-meta b {
+        color: #8b949e;
+        font-weight: 500;
+        white-space: nowrap;
     }
 
     .detail-meta a {
@@ -452,35 +499,77 @@
     }
 
     .detail-section {
-        margin-bottom: 18px;
+        margin-bottom: 20px;
+        padding-bottom: 20px;
+        border-bottom: 1px solid #21262d;
+    }
+
+    .detail-section:last-child {
+        border-bottom: none;
+        margin-bottom: 0;
+        padding-bottom: 0;
     }
 
     .detail-section h3 {
-        font-size: 0.75rem;
-        font-weight: 700;
+        font-family: 'JetBrains Mono', 'Nimbus Mono PS', 'Courier New', monospace;
+        font-size: 0.68rem;
+        font-weight: 500;
         text-transform: uppercase;
-        letter-spacing: 0.08em;
-        color: var(--muted);
-        margin-bottom: 8px;
+        letter-spacing: 0.1em;
+        color: #484f58;
+        margin-bottom: 10px;
+        padding-bottom: 6px;
+        border-bottom: 1px solid #21262d;
     }
 
     .detail-section p {
-        font-size: 0.85rem;
-        line-height: 1.65;
-        color: var(--text);
+        font-size: 0.875rem;
+        line-height: 1.75;
+        color: #b1bac4;
     }
 
-    .article-body {
-        font-size: 0.83rem;
-        line-height: 1.7;
-        color: var(--text);
-        white-space: pre-wrap;
+    .detail-section.summary-section p {
+        font-size: 0.9rem;
+        color: #c9d1d9;
+    }
+
+    .snippet-list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
+
+    .snippet-entry {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
         background: var(--surface);
         border: 1px solid var(--border);
         border-radius: var(--radius);
-        padding: 14px;
-        max-height: 520px;
-        overflow-y: auto;
+        padding: 9px 12px;
+    }
+
+    .snippet-entry .chip {
+        flex-shrink: 0;
+        margin-top: 2px;
+    }
+
+    .chip-xs {
+        font-size: 0.62rem;
+        padding: 2px 6px;
+    }
+
+    .snippet-text {
+        font-size: 0.81rem;
+        line-height: 1.6;
+        color: #8b949e;
+    }
+
+    .snip-mark {
+        background: transparent;
+        font-style: normal;
+        font-weight: 700;
+        padding: 0;
     }
 
     .indicator-table {
@@ -500,7 +589,8 @@
     .indicator-table td {
         padding: 5px 8px;
         border-bottom: 1px solid var(--border);
-        font-family: "Courier New", monospace;
+        font-family: 'JetBrains Mono', 'Nimbus Mono PS', 'Courier New', monospace;
+        font-size: 0.74rem;
         color: var(--text);
         word-break: break-all;
     }
@@ -698,6 +788,7 @@
         background: var(--surface);
         border-bottom: 1px solid var(--border);
         padding: 0 24px;
+        justify-content: center;
     }
 
     .tab-btn {

@@ -1,5 +1,6 @@
 from .indicators import extract_indicators
 from .links import extract_outbound_links
 from .relevance import article_filter_reason
+from .categories import extract_category_snippets
 
-__all__ = ["extract_indicators", "extract_outbound_links", "article_filter_reason"]
+__all__ = ["extract_indicators", "extract_outbound_links", "article_filter_reason", "extract_category_snippets"]

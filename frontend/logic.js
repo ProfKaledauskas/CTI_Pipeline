@@ -55,6 +55,8 @@ async function loadStats() {
 // ── Feed ─────────────────────────────────────────────────────────────────
 async function loadFeed(page) {
     currentPage = page;
+    const cardFilter = document.getElementById("cardFilter");
+    if (cardFilter) cardFilter.value = "";
     const status   = document.getElementById("statusFilter").value;
     const sourceId = document.getElementById("sourceFilter").value;
     const dateFrom = document.getElementById("dateFrom").value;
@@ -173,6 +175,15 @@ function clearSearch() {
     loadFeed(1);
 }
 
+function filterCards() {
+    const q = (document.getElementById("cardFilter")?.value || "").toLowerCase().trim();
+    document.querySelectorAll(".article-card").forEach(card => {
+        const title = (card.querySelector(".card-title")?.textContent || "").toLowerCase();
+        const source = (card.querySelector(".card-meta")?.textContent || "").toLowerCase();
+        card.style.display = (!q || title.includes(q) || source.includes(q)) ? "" : "none";
+    });
+}
+
 function _renderCountryFilterPill() {
     let pill = document.getElementById("countryFilterPill");
     if (!currentCountryFilter) {
@@ -260,9 +271,28 @@ function renderDetail(a) {
          </table>`
         : `<p style="color:var(--muted);font-size:0.82rem">No indicators extracted.</p>`;
 
-    const bodyHtml = a.article_text
-        ? `<div class="article-body">${escHtml(a.article_text)}</div>`
-        : `<p style="color:var(--muted);font-size:0.82rem">Full text not yet extracted.</p>`;
+    const _SNIP_COLORS = { country: "#4ade80", sector: "#c084fc", group: "#fb923c" };
+    const snips = a.category_snippets || {};
+    const snipEntries = [
+        ...Object.entries(snips.countries || {}).map(([k, v]) => ({ label: k, snippet: v, type: "country" })),
+        ...Object.entries(snips.sectors  || {}).map(([k, v]) => ({ label: k, snippet: v, type: "sector"  })),
+        ...Object.entries(snips.groups   || {}).map(([k, v]) => ({ label: k, snippet: v, type: "group"   })),
+    ];
+    const bodyHtml = snipEntries.length
+        ? `<div class="snippet-list">${snipEntries.map(e => {
+            const color = _SNIP_COLORS[e.type] || "#fff";
+            const highlighted = escHtml(e.snippet).replace(
+                new RegExp(`(${escRegex(escHtml(e.label))})`, "gi"),
+                `<mark class="snip-mark" style="color:${color}">$1</mark>`
+            );
+            return `<div class="snippet-entry">
+                <span class="chip chip-${e.type} chip-xs">${escHtml(e.label)}</span>
+                <span class="snippet-text">${highlighted}</span>
+            </div>`;
+          }).join("")}</div>`
+        : a.categories_processed
+            ? `<p style="color:var(--muted);font-size:0.82rem">No category evidence found in text.</p>`
+            : `<p style="color:var(--muted);font-size:0.82rem">Pending categorization.</p>`;
 
     // Cited sources / outbound links
     const links = Array.isArray(a.outbound_links) ? a.outbound_links : [];
@@ -323,7 +353,7 @@ function renderDetail(a) {
       </div>
 
       ${a.summary ? `
-      <div class="detail-section">
+      <div class="detail-section summary-section">
         <h3>Summary</h3>
         <p>${escHtml(stripHtml(a.summary))}</p>
       </div>` : ""}
@@ -344,7 +374,7 @@ function renderDetail(a) {
       </div>
 
       <div class="detail-section">
-        <h3>Article Text</h3>
+        <h3>Evidence Snippets</h3>
         ${bodyHtml}
         ${canonicalNote}
       </div>
@@ -1061,6 +1091,10 @@ function escHtml(str) {
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;");
+}
+
+function escRegex(str) {
+    return String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function stripHtml(str) {

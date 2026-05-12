@@ -23,6 +23,7 @@ from .. import config
 from ..db import get_connection
 from ..db.queries import purge_discards, mark_article_categorized, set_source_priority, get_cited_domains
 from ..utils import domain_from_url, base_url_from_url, normalize_url
+from ..analysis.categories import extract_category_snippets
 
 logger = logging.getLogger(__name__)
 
@@ -437,6 +438,17 @@ def get_article(article_id: int):
         else:
             article[json_field.replace("_json", "")] = {} if json_field != "outbound_links_json" else []
         article.pop(json_field, None)
+
+    categories = article.get("categories") or {}
+    if categories and (categories.get("countries") or categories.get("sectors") or categories.get("groups")):
+        article["category_snippets"] = extract_category_snippets(
+            title=article.get("title"),
+            summary=article.get("summary"),
+            text=article.get("article_text"),
+            categories=categories,
+        )
+    else:
+        article["category_snippets"] = {"countries": {}, "sectors": {}, "groups": {}}
 
     for dt_field in (
         "published_at", "source_lastmod_at", "first_seen_at",

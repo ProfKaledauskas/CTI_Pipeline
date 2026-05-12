@@ -342,3 +342,88 @@ def extract_categories(
         "sectors": sorted(sectors),
         "groups": sorted(groups),
     }
+
+
+_SNIPPET_CONTEXT = 90  # chars on each side of the match
+
+
+def _get_snippet(corpus: str, pat: re.Pattern) -> str | None:
+    m = pat.search(corpus)
+    if not m:
+        return None
+    raw_start = max(0, m.start() - _SNIPPET_CONTEXT)
+    raw_end = min(len(corpus), m.end() + _SNIPPET_CONTEXT)
+
+    # Snap start forward to the next word boundary (skip partial word)
+    if raw_start > 0:
+        ws = re.search(r"\s", corpus[raw_start:m.start()])
+        if ws:
+            raw_start = raw_start + ws.start() + 1
+        else:
+            raw_start = m.start()  # no space found — start at match
+
+    # Snap end back to the previous word boundary (drop partial word)
+    if raw_end < len(corpus):
+        ws = re.search(r"\s(?=\S*$)", corpus[m.end():raw_end])
+        if ws:
+            raw_end = m.end() + ws.start()
+        else:
+            raw_end = m.end()  # no space found — end at match
+
+    snippet = corpus[raw_start:raw_end].strip()
+    snippet = re.sub(r"\s+", " ", snippet)
+    prefix = "…" if raw_start > 0 else ""
+    suffix = "…" if raw_end < len(corpus) else ""
+    return f"{prefix}{snippet}{suffix}"
+
+
+def extract_category_snippets(
+    title: str | None,
+    summary: str | None,
+    text: str | None,
+    categories: dict,
+) -> dict:
+    """Return one evidence snippet per matched category label."""
+    # Search order: title/summary first (most signal-dense), then full text
+    sources = [
+        " ".join(filter(None, [title, summary])),
+        text or "",
+    ]
+
+    result: dict[str, dict[str, str]] = {
+        "countries": {},
+        "sectors": {},
+        "groups": {},
+    }
+
+    for label in categories.get("countries", []):
+        pat = _COUNTRY_PATTERNS.get(label)
+        if not pat:
+            continue
+        for corpus in sources:
+            s = _get_snippet(corpus, pat)
+            if s:
+                result["countries"][label] = s
+                break
+
+    for label in categories.get("sectors", []):
+        pat = _SECTOR_PATTERNS.get(label)
+        if not pat:
+            continue
+        for corpus in sources:
+            s = _get_snippet(corpus, pat)
+            if s:
+                result["sectors"][label] = s
+                break
+
+    for label in categories.get("groups", []):
+        pat = _GROUP_PATTERNS.get(label)
+        if not pat:
+            continue
+        for corpus in sources:
+            s = _get_snippet(corpus, pat)
+            if s:
+                result["groups"][label] = s
+                break
+
+    return result
