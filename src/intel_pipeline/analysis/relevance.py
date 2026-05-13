@@ -74,8 +74,6 @@ GLOBAL_BLOCKED_PATHS: frozenset[str] = frozenset({
 
 @dataclass(frozen=True)
 class SourceRule:
-    allowed_sitemap_keywords: tuple[str, ...] = ()
-    blocked_sitemap_keywords: tuple[str, ...] = ()
     allowed_article_path_prefixes: tuple[str, ...] = ()
     blocked_article_path_prefixes: tuple[str, ...] = ()
     required_text_keywords: tuple[str, ...] = ()
@@ -85,21 +83,13 @@ class SourceRule:
 SOURCE_RULES: dict[str, SourceRule] = {
     # Microsoft — only the security blog is relevant; skip everything else
     "microsoft.com": SourceRule(
-        allowed_sitemap_keywords=(
-            "security",
-            "trust-center",
-        ),
         allowed_article_path_prefixes=(
             "/en-us/security/blog/",
             "/security/blog/",
         ),
     ),
     # The Guardian — keep geopolitics/tech, drop lifestyle/sport/culture
-    # /sitemap.xml → 404; Guardian serves sitemaps under /sitemaps/
     "theguardian.com": SourceRule(
-        blocked_sitemap_keywords=(
-            "/sitemap.xml",
-        ),
         allowed_article_path_prefixes=(
             "/world/",
             "/politics/",
@@ -187,27 +177,8 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/subscribe",
         ),
     ),
-    # Dark Reading — block non-article sitemap types not caught by global keywords
-    "darkreading.com": SourceRule(
-        blocked_sitemap_keywords=(
-            "document-archive",
-            "generic-content",
-            "multi-section-article",
-            "news-archive",
-            "googlenews",
-            "event-archive-index"
-        ),
-    ),
     # BleepingComputer — block product/deal noise; keep security news sections only
     "bleepingcomputer.com": SourceRule(
-        blocked_sitemap_keywords=(
-            "forums",
-            "topics",
-            "tutorials",
-            "glossary",
-            "startups",
-            "static",
-        ),
         blocked_article_path_prefixes=(
             "/startups/",
             "/tutorials/",
@@ -259,13 +230,6 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/resources/",
             "/webinars/",
         )
-    ),
-    # CrowdStrike — falcon-sitemap and root sitemap both 404; only blog sitemaps are valid
-    "crowdstrike.com": SourceRule(
-        blocked_sitemap_keywords=(
-            "falcon-sitemap",
-            "sitemap",
-        ),
     ),
     # CNN — large general news site; block all non-geopolitical/cyber sections
     "cnn.com": SourceRule(
@@ -341,12 +305,6 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/all",
         ),
     ),
-    # Check Point Research — /sitemap.xml consistently 504s; skip it
-    "research.checkpoint.com": SourceRule(
-        blocked_sitemap_keywords=(
-            "/sitemap.xml",
-        ),
-    ),
     # CCDCOE Cyber Law — MediaWiki site; block navigation, glossary, and category index pages.
     # All prefixes lowercase — article_filter_reason lowercases the path before matching.
     "cyberlaw.ccdcoe.org": SourceRule(
@@ -375,17 +333,6 @@ SOURCE_RULES: dict[str, SourceRule] = {
     ),
     # Reuters — large general news site; only keep relevant geopolitical/cyber sections
     "reuters.com": SourceRule(
-        blocked_sitemap_keywords=(
-            "/sports/",
-            "/entertainment/",
-            "/lifestyle/",
-            "/health/",
-            "/science/",
-            "/markets/",
-            "/business/",
-            "/sustainability/",
-            "/legal/",
-        ),
         allowed_article_path_prefixes=(
             "/world/us/",
             "/world/china/",
@@ -403,9 +350,7 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/tdb_templates/",
         ),
     ),
-    # Schneier on Security — block index/archive pages; articles live under /blog/archives/YYYY/MM/
-    # The sitemap lastmod date gate (MIN_ARTICLE_DATE) handles year filtering at crawl time,
-    # so we only need to block the top-level archive index pages here.
+    # Schneier on Security — block old archive index pages; MIN_ARTICLE_DATE handles date filtering
     "schneier.com": SourceRule(
         blocked_article_path_prefixes=(
             "/blog/archives/2005/",
@@ -429,25 +374,6 @@ SOURCE_RULES: dict[str, SourceRule] = {
         ),
     ),
 }
-
-GLOBAL_BLOCKED_SITEMAP_KEYWORDS: frozenset[str] = frozenset({
-    # Media types — never contain text articles
-    "video", "podcast", "slideshow", "audio", "gallery", "image", "picture",
-    # Author/contributor index pages
-    "author", "contributor",
-    # Non-editorial content
-    "press-release", "pressrelease",
-    "advertis", "sponsor", "partner",
-    # Paid / branded content hubs
-    "/plus/", "-plj-",
-    # Static assets / downloads
-    "download", "label-sitemap",
-    # Infographic / data viz pages
-    "graphic",
-    # Topic/tag index pages (distinct from article sitemaps)
-    "topic-sitemap",
-})
-
 
 def _normalize_domain(domain: str | None) -> str:
     if not domain:
@@ -477,31 +403,6 @@ def _contains_any(text: str, keywords: tuple[str, ...]) -> bool:
 def _is_globally_blocked(path: str) -> bool:
     # Exact match only — avoids blocking /about/threat-actors style paths
     return path in GLOBAL_BLOCKED_PATHS or path.rstrip("/") in GLOBAL_BLOCKED_PATHS
-
-
-def sitemap_filter_reason(
-    sitemap_url: str,
-    source_domain: str | None,
-) -> str | None:
-    rule = _get_rule(source_domain)
-    candidate = sitemap_url.lower()
-
-    if _contains_any(candidate, GLOBAL_BLOCKED_SITEMAP_KEYWORDS):
-        return "blocked sitemap keyword (global)"
-
-    if (
-        rule.blocked_sitemap_keywords
-        and _contains_any(candidate, rule.blocked_sitemap_keywords)
-    ):
-        return "blocked sitemap keyword"
-
-    if (
-        rule.allowed_sitemap_keywords
-        and not _contains_any(candidate, rule.allowed_sitemap_keywords)
-    ):
-        return "sitemap URL does not match allowed keywords"
-
-    return None
 
 
 def article_filter_reason(

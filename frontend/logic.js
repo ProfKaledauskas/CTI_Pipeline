@@ -10,8 +10,14 @@ document.addEventListener("DOMContentLoaded", () => {
     loadSources();
     loadFeed(1);
 
-    document.getElementById("searchInput").addEventListener("keydown", e => {
-        if (e.key === "Enter") doSearch();
+    const searchInput = document.getElementById("searchInput");
+    let _searchDebounce = null;
+    searchInput.addEventListener("keydown", e => {
+        if (e.key === "Enter") { clearTimeout(_searchDebounce); doSearch(); }
+    });
+    searchInput.addEventListener("input", () => {
+        clearTimeout(_searchDebounce);
+        _searchDebounce = setTimeout(doSearch, 400);
     });
 
     document.addEventListener("keydown", e => {
@@ -55,8 +61,6 @@ async function loadStats() {
 // ── Feed ─────────────────────────────────────────────────────────────────
 async function loadFeed(page) {
     currentPage = page;
-    const cardFilter = document.getElementById("cardFilter");
-    if (cardFilter) cardFilter.value = "";
     const status   = document.getElementById("statusFilter").value;
     const sourceId = document.getElementById("sourceFilter").value;
     const dateFrom = document.getElementById("dateFrom").value;
@@ -81,8 +85,10 @@ async function loadFeed(page) {
         if (!r.ok) throw new Error(r.statusText);
         const data = await r.json();
 
-        document.getElementById("feedLabel").textContent =
-            `${data.total.toLocaleString()} result${data.total !== 1 ? "s" : ""}`;
+        const lbl = document.getElementById("feedLabel");
+        lbl.textContent = `${data.total.toLocaleString()} result${data.total !== 1 ? "s" : ""}`;
+        lbl.title = currentQuery ? `Searching: "${currentQuery}"` : "";
+        lbl.style.fontStyle = currentQuery ? "italic" : "";
 
         if (data.articles.length === 0) {
             list.innerHTML = `<div class="empty-state">No articles found.</div>`;
@@ -130,13 +136,13 @@ function renderCard(a) {
       <div class="article-card" id="card-${a.id}" onclick="selectArticle(${a.id})">
         <div class="card-header">
           <span class="status-dot dot-${a.status}"></span>
-          <span class="card-title">${escHtml(title)}</span>
+          <span class="card-title">${highlightTerms(title, currentQuery)}</span>
         </div>
         <div class="card-meta">
           <span>${escHtml(source)}</span>
           <span>${dateStr}</span>
         </div>
-        ${a.summary ? `<div class="card-summary">${escHtml(stripHtml(a.summary))}</div>` : ""}
+        ${a.summary ? `<div class="card-summary">${highlightTerms(stripHtml(a.summary), currentQuery)}</div>` : ""}
         ${chips.length ? `<div class="indicator-chips">${chips.join("")}</div>` : ""}
       </div>`;
 }
@@ -175,14 +181,6 @@ function clearSearch() {
     loadFeed(1);
 }
 
-function filterCards() {
-    const q = (document.getElementById("cardFilter")?.value || "").toLowerCase().trim();
-    document.querySelectorAll(".article-card").forEach(card => {
-        const title = (card.querySelector(".card-title")?.textContent || "").toLowerCase();
-        const source = (card.querySelector(".card-meta")?.textContent || "").toLowerCase();
-        card.style.display = (!q || title.includes(q) || source.includes(q)) ? "" : "none";
-    });
-}
 
 function _renderCountryFilterPill() {
     let pill = document.getElementById("countryFilterPill");
@@ -271,7 +269,7 @@ function renderDetail(a) {
          </table>`
         : `<p style="color:var(--muted);font-size:0.82rem">No indicators extracted.</p>`;
 
-    const _SNIP_COLORS = { country: "#4ade80", sector: "#c084fc", group: "#fb923c" };
+    const _SNIP_COLORS = { country: "#34d399", sector: "#818cf8", group: "#fb923c" };
     const snips = a.category_snippets || {};
     const snipEntries = [
         ...Object.entries(snips.countries || {}).map(([k, v]) => ({ label: k, snippet: v, type: "country" })),
@@ -784,7 +782,6 @@ function updateSingleUI(status) {
 function openAddSource() {
     document.getElementById("addSourceUrl").value = "";
     document.getElementById("addSourceName").value = "";
-    document.getElementById("addSourceType").value = "feed";
     document.getElementById("addSourceMsg").textContent = "";
     document.getElementById("addSourceMsg").className = "modal-msg";
     document.getElementById("addSourceOverlay").classList.add("open");
@@ -1099,10 +1096,17 @@ function escRegex(str) {
 
 function stripHtml(str) {
     if (!str) return "";
-    // Use DOMParser to safely extract text from HTML
     const doc = new DOMParser().parseFromString(str, "text/html");
     let text = doc.body.textContent || "";
-    // Drop common RSS footer boilerplate: "The post ... appeared first on ..."
-    text = text.replace(/\s*The post .+ appeared first on .+\.?\s*$/, "").trim();
+    text = text.replace(/\s*The post .+ appeared first on .+\.?\s*$/, "");
+    text = text.replace(/\s+/g, " ").trim();
     return text;
+}
+
+function highlightTerms(text, query) {
+    if (!query || !text) return escHtml(text);
+    const terms = query.trim().split(/\s+/).filter(Boolean).map(escRegex);
+    if (!terms.length) return escHtml(text);
+    const re = new RegExp(`(${terms.join("|")})`, "gi");
+    return escHtml(text).replace(re, "<mark>$1</mark>");
 }

@@ -1,6 +1,7 @@
 import re
 from urllib.parse import urljoin, urlparse
 
+import trafilatura
 from lxml import etree
 
 # Domains that are noise: social, CDN, analytics, auth, legal boilerplate
@@ -136,45 +137,55 @@ def _is_noise(href: str, anchor: str) -> bool:
     return False
 
 
+def _iter_article_links(html: str, article_url: str):
+    """Yield (href, anchor) pairs from the article body only, using trafilatura XML."""
+    xml_str = trafilatura.extract(
+        html,
+        url=article_url,
+        include_links=True,
+        include_comments=False,
+        include_images=False,
+        output_format="xml",
+        favor_precision=True,
+    )
+    if not xml_str:
+        return
+
+    try:
+        root = etree.fromstring(xml_str.encode("utf-8", errors="replace"))
+    except Exception:
+        return
+
+    # trafilatura XML: links are <ref target="URL">anchor text</ref>
+    for el in root.iter("ref"):
+        href = (el.get("target") or "").strip()
+        if not href:
+            continue
+        anchor = "".join(el.itertext()).strip()
+        anchor = re.sub(r"\s+", " ", anchor)[:200]
+        yield href, anchor
+
+
 def extract_outbound_links(html: str, article_url: str) -> list[dict]:
-    """Parse raw HTML and return cleaned external links.
+    """Return cleaned external links extracted from the article body only.
 
     Returns a list of dicts: {"url": str, "anchor": str, "domain": str}
-    Filters out same-domain links, noise domains, images, nav links, etc.
     """
     if not html:
         return []
 
     source_domain = _domain(article_url)
-
-    try:
-        parser = etree.HTMLParser(recover=True)
-        tree = etree.fromstring(html.encode("utf-8", errors="replace"), parser)
-    except Exception:
-        return []
-
-    seen_domains: set[str] = set()
     seen_urls: set[str] = set()
     results: list[dict] = []
 
-    for el in tree.iter("a"):
-        href = (el.get("href") or "").strip()
-        if not href:
-            continue
-
-        # Resolve relative URLs
+    for href, anchor in _iter_article_links(html, article_url):
         try:
             href = urljoin(article_url, href)
         except Exception:
             continue
 
-        # Strip fragment
         parsed = urlparse(href)
         href = parsed._replace(fragment="").geturl()
-
-        anchor = "".join(el.itertext()).strip()
-        # Collapse whitespace in anchor
-        anchor = re.sub(r"\s+", " ", anchor)[:200]
 
         if _is_noise(href, anchor):
             continue
@@ -187,7 +198,6 @@ def extract_outbound_links(html: str, article_url: str) -> list[dict]:
             continue
 
         seen_urls.add(href)
-        # Allow up to 3 links per external domain to show variety but avoid spam
         domain_count = sum(1 for r in results if r["domain"] == domain)
         if domain_count >= 3:
             continue

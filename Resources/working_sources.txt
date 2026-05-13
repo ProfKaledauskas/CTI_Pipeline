@@ -40,3 +40,4 @@ https://militarnyi.com/en/blogs/rss
 https://vsquare.org/feed
 https://gbhackers.com/feed
 https://www.mandiant.com/resources/blog/rss.xml
+https://theins.press/en/feed
