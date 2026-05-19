@@ -45,3 +45,5 @@ https://blog.checkpoint.com/rss
 https://www.security.com/rss/v1/blogs/rss.xml
 https://www.catonetworks.com/feed/
 https://www.cybersecuritydive.com/feeds/news/
+https://www.ft.com/cyber-security?format=rss
+https://thehill.com/feed

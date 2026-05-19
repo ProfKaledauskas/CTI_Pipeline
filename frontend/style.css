@@ -1128,6 +1128,7 @@
 
     .msg-error { color: var(--red); }
     .msg-ok    { color: var(--green); }
+    .msg-warn  { color: var(--yellow, #f0a500); }
 
     .modal-footer {
         display: flex;

@@ -824,8 +824,10 @@ async function submitAddSource() {
             msg.textContent = data.detail || "Failed to add source.";
             msg.className = "modal-msg msg-error";
         } else {
-            msg.textContent = `Source "${data.source.name}" added as ${data.registered_as}.`;
-            msg.className = "modal-msg msg-ok";
+            msg.textContent = data.already_existed
+                ? `Source "${data.source.name}" is already registered.`
+                : `Source "${data.source.name}" added as ${data.registered_as}.`;
+            msg.className = data.already_existed ? "modal-msg msg-warn" : "modal-msg msg-ok";
             document.getElementById("addSourceUrl").value = "";
             document.getElementById("addSourceName").value = "";
             await reloadSources();

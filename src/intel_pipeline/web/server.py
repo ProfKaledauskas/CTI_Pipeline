@@ -483,7 +483,7 @@ def add_source(body: AddSourceRequest):
             name = COALESCE(NULLIF(EXCLUDED.name, ''), sources.name),
             base_url = COALESCE(NULLIF(EXCLUDED.base_url, ''), sources.base_url),
             updated_at = NOW()
-        RETURNING *
+        RETURNING *, (xmax <> 0) AS already_existed
     """
     upsert_endpoint_sql = """
         INSERT INTO discovery_endpoints (source_id, endpoint_type, url)
@@ -491,7 +491,7 @@ def add_source(body: AddSourceRequest):
         ON CONFLICT (endpoint_type, url) DO UPDATE SET
             source_id = COALESCE(EXCLUDED.source_id, discovery_endpoints.source_id),
             updated_at = NOW()
-        RETURNING id
+        RETURNING id, (xmax <> 0) AS already_existed
     """
 
     try:
@@ -499,11 +499,21 @@ def add_source(body: AddSourceRequest):
             with conn.cursor() as cur:
                 cur.execute(upsert_source_sql, (name, domain, base_url))
                 source = dict(cur.fetchone())
+                source_existed = source.pop("already_existed", False)
                 cur.execute(upsert_endpoint_sql, (source["id"], "feed", url))
+                ep_row = dict(cur.fetchone())
+                endpoint_existed = ep_row.get("already_existed", False)
             conn.commit()
     except Exception as exc:
         logger.error("DB error adding source: %s", exc)
         raise HTTPException(status_code=500, detail="Database error")
+
+    if source_existed and endpoint_existed:
+        logger.info("Add source: already registered — domain=%s url=%s id=%s", domain, url, source["id"])
+    elif source_existed:
+        logger.info("Add source: new endpoint on existing source — domain=%s url=%s id=%s", domain, url, source["id"])
+    else:
+        logger.info("Add source: new source registered — domain=%s url=%s id=%s", domain, url, source["id"])
 
     for dt_field in ("created_at", "updated_at", "last_sitemap_discovery_at"):
         if source.get(dt_field):
@@ -511,7 +521,7 @@ def add_source(body: AddSourceRequest):
 
     _persist_source_to_file(url)
 
-    return {"source": source, "registered_as": "feed"}
+    return {"source": source, "registered_as": "feed", "already_existed": source_existed}
 
 
 def _persist_source_to_file(url: str) -> None:
@@ -521,8 +531,10 @@ def _persist_source_to_file(url: str) -> None:
         if feed_file.exists():
             existing = {line.strip() for line in feed_file.read_text(encoding="utf-8").splitlines() if line.strip()}
         if url not in existing:
-            with feed_file.open("a", encoding="utf-8") as f:
-                f.write(url + "\n")
+            raw = feed_file.read_bytes() if feed_file.exists() else b""
+            prefix = b"\n" if raw and not raw.endswith(b"\n") else b""
+            with feed_file.open("ab") as f:
+                f.write(prefix + (url + "\n").encode("utf-8"))
     except Exception as exc:
         logger.warning("Could not persist source to file: %s", exc)
 
