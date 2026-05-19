@@ -198,6 +198,14 @@
         margin-bottom: 8px;
         cursor: pointer;
         transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .card-body {
+        flex: 1;
+        min-width: 0;
     }
 
     .article-card:hover {
@@ -256,6 +264,23 @@
         font-weight: 600;
         color: var(--text);
         line-height: 1.4;
+    }
+
+    .card-delete-btn {
+        flex-shrink: 0;
+        background: none;
+        border: none;
+        color: var(--muted);
+        font-size: 1.1rem;
+        line-height: 1;
+        padding: 0 4px;
+        cursor: pointer;
+        transition: color 0.15s;
+        align-self: center;
+    }
+
+    .card-delete-btn:hover {
+        color: var(--red);
     }
 
     .card-meta {
@@ -1430,6 +1455,7 @@
         align-self: flex-start;
         margin-top: 4px;
     }
+
 
     .ops-maintenance {
         display: flex;

@@ -159,8 +159,12 @@
 
             <div class="ops-stage-card" id="opsCard-maintenance">
               <div class="ops-stage-title">Maintenance</div>
-              <div class="ops-stage-desc">Permanently deletes all <span class="badge badge-filtered">filtered</span>, <span class="badge badge-error">error</span>, and <span class="badge badge-outdated">outdated</span> articles from the database.</div>
-              <button class="btn btn-purge ops-stage-btn" id="purgeDiscardsBtn" onclick="purgeDiscards()">&#128465; Remove Junk</button>
+              <div class="ops-stage-desc">Permanently deletes discarded articles from the database.</div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">
+                <button class="btn btn-ghost ops-stage-btn" style="color:var(--muted)" onclick="purgeByStatus('filtered')">&#128465; <span class="badge badge-filtered">filtered</span></button>
+                <button class="btn btn-ghost ops-stage-btn" style="color:var(--muted)" onclick="purgeByStatus('error')">&#128465; <span class="badge badge-error">error</span></button>
+                <button class="btn btn-ghost ops-stage-btn" style="color:var(--muted)" onclick="purgeByStatus('outdated')">&#128465; <span class="badge badge-outdated">outdated</span></button>
+              </div>
             </div>
 
             <div class="ops-stage-card" id="opsCard-dbinit">

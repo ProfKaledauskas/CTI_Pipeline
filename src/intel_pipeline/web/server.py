@@ -509,7 +509,22 @@ def add_source(body: AddSourceRequest):
         if source.get(dt_field):
             source[dt_field] = source[dt_field].isoformat()
 
+    _persist_source_to_file(url)
+
     return {"source": source, "registered_as": "feed"}
+
+
+def _persist_source_to_file(url: str) -> None:
+    try:
+        feed_file = config.FEED_FILE
+        existing = set()
+        if feed_file.exists():
+            existing = {line.strip() for line in feed_file.read_text(encoding="utf-8").splitlines() if line.strip()}
+        if url not in existing:
+            with feed_file.open("a", encoding="utf-8") as f:
+                f.write(url + "\n")
+    except Exception as exc:
+        logger.warning("Could not persist source to file: %s", exc)
 
 
 @app.get("/api/sources/discovered")
@@ -570,12 +585,37 @@ def update_source_priority(source_id: int, priority: int = Query(..., ge=1, le=1
     return {"source_id": source_id, "priority": priority}
 
 
-@app.post("/api/articles/purge-discards")
-def purge_discards_endpoint():
-    """Delete all articles with status filtered, error, or outdated."""
+@app.delete("/api/articles/{article_id}", status_code=200)
+def delete_article(article_id: int):
+    """Permanently delete a single article."""
     try:
         with _get_conn() as conn:
-            result = purge_discards(conn)
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM articles WHERE id = %s RETURNING id", (article_id,))
+                row = cur.fetchone()
+            conn.commit()
+    except Exception as exc:
+        logger.error("DB error deleting article %s: %s", article_id, exc)
+        raise HTTPException(status_code=500, detail="Database error")
+    if row is None:
+        raise HTTPException(status_code=404, detail="Article not found")
+    return {"deleted": article_id}
+
+
+_PURGEABLE_STATUSES = frozenset({"filtered", "error", "outdated"})
+
+@app.post("/api/articles/purge-discards")
+def purge_discards_endpoint(status: Optional[str] = Query(None)):
+    """Delete articles with status filtered, error, or outdated. Pass ?status= to limit to one."""
+    if status is not None:
+        if status not in _PURGEABLE_STATUSES:
+            raise HTTPException(status_code=400, detail=f"status must be one of: {', '.join(sorted(_PURGEABLE_STATUSES))}")
+        statuses = (status,)
+    else:
+        statuses = tuple(_PURGEABLE_STATUSES)
+    try:
+        with _get_conn() as conn:
+            result = purge_discards(conn, statuses=statuses)
     except Exception as exc:
         logger.error("DB error purging discards: %s", exc)
         raise HTTPException(status_code=500, detail="Database error")

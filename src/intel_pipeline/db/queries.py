@@ -265,7 +265,7 @@ def mark_article_filtered(
         error = %s,
         title = COALESCE(%s, title),
         published_at = COALESCE(%s, published_at)
-    WHERE id = %s
+    WHERE id = %s AND article_text IS NULL
     """
 
     with conn.cursor() as cur:
@@ -524,7 +524,7 @@ def mark_article_enriched(
         fetched_at = NOW(),
         status = 'enriched',
         error = NULL
-    WHERE id = %s
+    WHERE id = %s AND article_text IS NULL
     """
 
     with conn.cursor() as cur:
@@ -578,7 +578,7 @@ def mark_article_duplicate(
     SET canonical_id = %s,
         article_text = NULL,
         status = 'enriched'
-    WHERE id = %s
+    WHERE id = %s AND article_text IS NULL
     """
     with conn.cursor() as cur:
         cur.execute(query, (canonical_id, article_id))
@@ -617,7 +617,7 @@ def mark_article_outdated(
         status = 'outdated',
         title = COALESCE(%s, title),
         published_at = COALESCE(%s, published_at)
-    WHERE id = %s
+    WHERE id = %s AND article_text IS NULL
     """
 
     with conn.cursor() as cur:

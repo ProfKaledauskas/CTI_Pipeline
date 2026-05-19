@@ -41,3 +41,7 @@ https://vsquare.org/feed
 https://gbhackers.com/feed
 https://www.mandiant.com/resources/blog/rss.xml
 https://theins.press/en/feed
+https://blog.checkpoint.com/rss
+https://www.security.com/rss/v1/blogs/rss.xml
+https://www.catonetworks.com/feed/
+https://www.cybersecuritydive.com/feeds/news/

@@ -137,16 +137,23 @@ def _is_noise(href: str, anchor: str) -> bool:
     return False
 
 
-def _iter_article_links(html: str, article_url: str):
-    """Yield (href, anchor) pairs from the article body only, using trafilatura XML."""
-    xml_str = trafilatura.extract(
+def _extract_xml(html: str, article_url: str, **kwargs) -> str | None:
+    return trafilatura.extract(
         html,
         url=article_url,
         include_links=True,
         include_comments=False,
         include_images=False,
         output_format="xml",
-        favor_precision=True,
+        **kwargs,
+    )
+
+
+def _iter_article_links(html: str, article_url: str):
+    xml_str = (
+        _extract_xml(html, article_url, favor_precision=True)
+        or _extract_xml(html, article_url)
+        or _extract_xml(html, article_url, favor_recall=True)
     )
     if not xml_str:
         return
@@ -167,10 +174,6 @@ def _iter_article_links(html: str, article_url: str):
 
 
 def extract_outbound_links(html: str, article_url: str) -> list[dict]:
-    """Return cleaned external links extracted from the article body only.
-
-    Returns a list of dicts: {"url": str, "anchor": str, "domain": str}
-    """
     if not html:
         return []
 

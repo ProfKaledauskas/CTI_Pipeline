@@ -134,16 +134,19 @@ function renderCard(a) {
 
     return `
       <div class="article-card" id="card-${a.id}" onclick="selectArticle(${a.id})">
-        <div class="card-header">
-          <span class="status-dot dot-${a.status}"></span>
-          <span class="card-title">${highlightTerms(title, currentQuery)}</span>
+        <div class="card-body">
+          <div class="card-header">
+            <span class="status-dot dot-${a.status}"></span>
+            <span class="card-title">${highlightTerms(title, currentQuery)}</span>
+          </div>
+          <div class="card-meta">
+            <span>${escHtml(source)}</span>
+            <span>${dateStr}</span>
+          </div>
+          ${a.summary ? `<div class="card-summary">${highlightTerms(stripHtml(a.summary), currentQuery)}</div>` : ""}
+          ${chips.length ? `<div class="indicator-chips">${chips.join("")}</div>` : ""}
         </div>
-        <div class="card-meta">
-          <span>${escHtml(source)}</span>
-          <span>${dateStr}</span>
-        </div>
-        ${a.summary ? `<div class="card-summary">${highlightTerms(stripHtml(a.summary), currentQuery)}</div>` : ""}
-        ${chips.length ? `<div class="indicator-chips">${chips.join("")}</div>` : ""}
+        <button class="card-delete-btn" title="Delete article" onclick="event.stopPropagation(); deleteArticle(${a.id})">&times;</button>
       </div>`;
 }
 
@@ -164,7 +167,7 @@ async function refreshFeed() {
     const btn = document.getElementById("refreshBtn");
     btn.disabled = true;
     btn.textContent = "↻ Refreshing…";
-    await Promise.all([loadStats(), loadFeed(currentPage)]);
+    await Promise.all([loadStats(), reloadSources(), loadFeed(currentPage)]);
     btn.disabled = false;
     btn.innerHTML = "&#8635; Refresh";
 }
@@ -994,6 +997,39 @@ function clearOpsLog() {
     _opsAllLogs = [];
     document.getElementById("opsLog").innerHTML =
         `<div class="log-placeholder">Log cleared.</div>`;
+}
+
+async function deleteArticle(id) {
+    try {
+        const r = await fetch(`/api/articles/${id}`, { method: "DELETE" });
+        if (!r.ok) {
+            const d = await r.json().catch(() => ({}));
+            alert(d.detail || "Failed to delete article.");
+            return;
+        }
+        const card = document.getElementById(`card-${id}`);
+        if (card) card.remove();
+        if (activeCardId === id) {
+            activeCardId = null;
+            document.getElementById("detailPanel").innerHTML = "";
+        }
+        loadStats();
+    } catch (err) {
+        alert("Network error: " + err.message);
+    }
+}
+
+async function purgeByStatus(status) {
+    if (!confirm(`Permanently delete ALL ${status} articles?\n\nThis cannot be undone.`)) return;
+    try {
+        const r = await fetch(`/api/articles/purge-discards?status=${encodeURIComponent(status)}`, { method: "POST" });
+        const d = await r.json();
+        if (!r.ok) { alert(d.detail || "Purge failed."); return; }
+        alert(`Purged ${d.deleted.toLocaleString()} ${status} article${d.deleted !== 1 ? "s" : ""}.`);
+        loadStats();
+    } catch (err) {
+        alert("Network error: " + err.message);
+    }
 }
 
 async function purgeDiscards() {
