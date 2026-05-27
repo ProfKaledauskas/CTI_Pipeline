@@ -8,3 +8,4 @@ psycopg_pool>=3.2.0
 trafilatura>=1.12.2
 fastapi>=0.115.0
 uvicorn[standard]>=0.30.0
+pycti>=6.4.0

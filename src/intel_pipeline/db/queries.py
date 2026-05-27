@@ -106,6 +106,13 @@ def init_db(conn: psycopg.Connection) -> None:
 
     ALTER TABLE articles
     ADD COLUMN IF NOT EXISTS outbound_links_json TEXT;
+    
+    ALTER TABLE articles ADD COLUMN IF NOT EXISTS opencti_status TEXT
+        CHECK (opencti_status IN ('pushed', 'pending', 'duplicate', 'error'));
+        
+    ALTER TABLE articles ADD COLUMN IF NOT EXISTS opencti_report_id TEXT;
+    
+    ALTER TABLE articles ADD COLUMN IF NOT EXISTS opencti_error TEXT;
     """
 
     with conn.cursor() as cur:

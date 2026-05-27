@@ -56,3 +56,6 @@ MITRE_BUNDLE_URL = os.getenv(
 )
 # Re-download bundle if older than this many days (0 = never refresh automatically)
 MITRE_BUNDLE_MAX_AGE_DAYS = int(os.getenv("INTEL_MITRE_BUNDLE_MAX_AGE_DAYS", "30"))
+
+OPENCTI_URL=os.getenv("OPENCTI_URL")
+OPENCTI_TOKEN=os.getenv("OPENCTI_TOKEN")
