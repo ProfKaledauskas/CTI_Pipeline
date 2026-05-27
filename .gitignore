@@ -2,6 +2,7 @@
 
 /.claude
 /.venv
+/data/
 /src/intel_pipeline/__pycache__
 /src/intel_pipeline/analysis/__pycache__
 /src/intel_pipeline/core/__pycache__

@@ -813,6 +813,17 @@ def get_dashboard():
     }
 
 
+@app.get("/api/taxonomy")
+def get_taxonomy():
+    """Return the live category taxonomy used by the UI editor."""
+    from ..analysis.categories import APT_GROUPS, COUNTRY_TERMS, SECTOR_KEYWORDS
+    return {
+        "groups":    sorted(APT_GROUPS.keys()),
+        "countries": sorted(COUNTRY_TERMS.keys()),
+        "sectors":   sorted(SECTOR_KEYWORDS.keys()),
+    }
+
+
 @app.post("/api/db/init")
 def db_init():
     """Create all database tables (idempotent — safe to run on an existing DB)."""

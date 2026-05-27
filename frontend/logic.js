@@ -6,6 +6,7 @@ let currentCountryFilter = "";
 
 // ── Init ─────────────────────────────────────────────────────────────────
 document.addEventListener("DOMContentLoaded", () => {
+    loadTaxonomy();
     loadStats();
     loadSources();
     loadFeed(1);
@@ -384,11 +385,20 @@ function renderDetail(a) {
 
 // ── Category editor ───────────────────────────────────────────────────────
 
-const CAT_TAXONOMY = {
-    countries: ["Afghanistan","Argentina","Australia","Austria","Azerbaijan","Bangladesh","Belarus","Belgium","Brazil","Bulgaria","Canada","China","Colombia","Czech Republic","Denmark","Egypt","Ethiopia","Finland","France","Georgia","Germany","Greece","Hungary","India","Indonesia","Iran","Iraq","Israel","Italy","Japan","Kazakhstan","Kenya","Lebanon","Malaysia","Mexico","Morocco","Netherlands","New Zealand","Nigeria","North Korea","Norway","Pakistan","Philippines","Poland","Portugal","Romania","Russia","Saudi Arabia","Serbia","Singapore","South Africa","South Korea","Spain","Sweden","Switzerland","Syria","Taiwan","Thailand","Turkey","Ukraine","United Arab Emirates","United Kingdom","United States","Vietnam"],
-    sectors: ["Chemical","Commercial Facilities","Communications","Critical Manufacturing","Dams","Defense Industrial Base","Emergency Services","Energy","Financial Services","Food and Agriculture","Government Facilities","Healthcare and Public Health","Information Technology","Nuclear Reactors, Materials, and Waste","Transportation Systems","Water and Wastewater Systems"],
-    groups: ["8Base","APT1","APT10","APT15","APT28","APT29","APT3","APT31","APT32","APT33","APT34","APT35","APT36","APT37","APT38","APT39","APT40","APT41","Agrius","Akira","Andariel","Anonymous","BianLian","BlackCat","BlackMatter","Bluenoroff","CARBON SPIDER","Callisto","Cl0p","Conti","Cyber Av3ngers","FIN7","FIN8","Gamaredon","GhostSec","Hafnium","Hive","INDRIK SPIDER","IT Army of Ukraine","KillNet","Kimsuky","Lapsus$","Lazarus Group","LockBit","Medusa","Mustang Panda","MuddyWater","NoName057(16)","Play","Predatory Sparrow","REvil","Rhysida","Royal","Salt Typhoon","Sandworm","Scattered Spider","SideWinder","SiegedSec","Turla","Vice Society","Volt Typhoon","Qilin"],
+let CAT_TAXONOMY = {
+    countries: [],
+    sectors: [],
+    groups: [],
 };
+
+async function loadTaxonomy() {
+    try {
+        const r = await fetch("/api/taxonomy");
+        if (r.ok) CAT_TAXONOMY = await r.json();
+    } catch (e) {
+        console.warn("Could not load taxonomy from server, editor will be empty", e);
+    }
+}
 
 let _catEditorState = { id: null, countries: new Set(), sectors: new Set(), groups: new Set() };
 

@@ -1,6 +1,7 @@
 curl-cffi>=0.7.4
 feedparser>=6.0.11
 lxml>=5.2.0
+mitreattack-python>=6.1.0
 protego>=0.3.1
 psycopg[binary]>=3.2.1
 psycopg_pool>=3.2.0

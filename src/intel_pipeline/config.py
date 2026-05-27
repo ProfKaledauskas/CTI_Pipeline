@@ -46,3 +46,13 @@ CATEGORIZE_LIMIT_PER_RUN = int(os.getenv("INTEL_CATEGORIZE_LIMIT_PER_RUN", "0"))
 MIN_ARTICLE_LENGTH = int(os.getenv("INTEL_MIN_ARTICLE_LENGTH", "200"))
 
 LOG_LEVEL = os.getenv("INTEL_LOG_LEVEL", "INFO")
+
+MITRE_BUNDLE_PATH = Path(
+    os.getenv("INTEL_MITRE_BUNDLE_PATH", str(BASE_DIR / "data" / "enterprise-attack.json"))
+)
+MITRE_BUNDLE_URL = os.getenv(
+    "INTEL_MITRE_BUNDLE_URL",
+    "https://raw.githubusercontent.com/mitre/cti/master/enterprise-attack/enterprise-attack.json",
+)
+# Re-download bundle if older than this many days (0 = never refresh automatically)
+MITRE_BUNDLE_MAX_AGE_DAYS = int(os.getenv("INTEL_MITRE_BUNDLE_MAX_AGE_DAYS", "30"))

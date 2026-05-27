@@ -1,4 +1,10 @@
+import logging
 import re
+
+from ..config import MITRE_BUNDLE_MAX_AGE_DAYS, MITRE_BUNDLE_PATH, MITRE_BUNDLE_URL
+from .mitre_loader import build_apt_groups
+
+logger = logging.getLogger(__name__)
 
 # ── Sectors ───────────────────────────────────────────────────────────────────
 
@@ -210,9 +216,10 @@ COUNTRY_TERMS: dict[str, list[str]] = {
 }
 
 # ── APT / Hacktivist Groups ────────────────────────────────────────────────────
-# Format: canonical name → aliases (all lowercase for matching)
+# Loaded from the MITRE ATT&CK STIX bundle at startup.
+# The hardcoded dict below is the fallback when the bundle is unavailable.
 
-APT_GROUPS: dict[str, list[str]] = {
+_APT_GROUPS_FALLBACK: dict[str, list[str]] = {
     # Russia-nexus
     "APT28": ["apt28", "fancy bear", "sofacy", "pawn storm", "strontium", "tsar team", "sednit"],
     "APT29": ["apt29", "cozy bear", "the dukes", "nobelium", "midnight blizzard", "yttrium", "cozy duke"],
@@ -293,6 +300,26 @@ APT_GROUPS: dict[str, list[str]] = {
     "GhostSec": ["ghostsec", "ghost security"],
     "Predatory Sparrow": ["predatory sparrow", "gonjeshke darande"],
 }
+
+def _load_apt_groups() -> dict[str, list[str]]:
+    """
+    Try to load group aliases from the ATT&CK bundle.
+
+    Merges ATT&CK data with the fallback dict so hacktivist groups and
+    non-ATT&CK entries are always present. ATT&CK data wins on conflict
+    (richer alias lists).
+    """
+    mitre_groups = build_apt_groups(MITRE_BUNDLE_PATH, MITRE_BUNDLE_URL, MITRE_BUNDLE_MAX_AGE_DAYS)
+    if not mitre_groups:
+        logger.warning("Using hardcoded APT group list (MITRE bundle unavailable)")
+        return _APT_GROUPS_FALLBACK
+
+    merged = dict(_APT_GROUPS_FALLBACK)
+    merged.update(mitre_groups)
+    logger.info("APT groups: %d from ATT&CK + fallback merged (%d total)", len(mitre_groups), len(merged))
+    return merged
+
+APT_GROUPS: dict[str, list[str]] = _load_apt_groups()
 
 # ── Matching engine ────────────────────────────────────────────────────────────
 
