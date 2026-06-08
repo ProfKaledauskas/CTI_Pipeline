@@ -66,33 +66,56 @@
     <div class="main">
       <div class="feed">
         <div class="feed-controls">
-          <label style="font-size:0.82rem;color:var(--muted)">Status:</label>
-          <select id="statusFilter" onchange="loadFeed(1)">
-            <option value="enriched" selected>Enriched</option>
-            <option value="discovered">Discovered</option>
-            <option value="error">Error</option>
-            <option value="filtered">Filtered</option>
-            <option value="outdated">Outdated</option>
-          </select>
+          <div class="feed-controls-row">
+            <label>Status:</label>
+            <select id="statusFilter" onchange="loadFeed(1)">
+              <option value="" selected>All statuses</option>
+              <option value="enriched">Enriched</option>
+              <option value="discovered">Discovered</option>
+              <option value="error">Error</option>
+              <option value="filtered">Filtered</option>
+              <option value="outdated">Outdated</option>
+            </select>
 
-          <label style="font-size:0.82rem;color:var(--muted)">Source:</label>
-          <select id="sourceFilter" onchange="loadFeed(1)">
-            <option value="">All sources</option>
-          </select>
+            <label>Source:</label>
+            <select id="sourceFilter" onchange="loadFeed(1)">
+              <option value="">All sources</option>
+            </select>
 
-          <label style="font-size:0.82rem;color:var(--muted)">From:</label>
-          <input type="date" id="dateFrom" onchange="loadFeed(1)" />
+            <label>From:</label>
+            <input type="date" id="dateFrom" onchange="loadFeed(1)" />
 
-          <label style="font-size:0.82rem;color:var(--muted)">To:</label>
-          <input type="date" id="dateTo" onchange="loadFeed(1)" />
+            <label>To:</label>
+            <input type="date" id="dateTo" onchange="loadFeed(1)" />
 
-          <label style="font-size:0.82rem;color:var(--muted)">Per page:</label>
-          <select id="pageSizeSelect" onchange="loadFeed(1)">
-            <option value="10">10</option>
-            <option value="20" selected>20</option>
-            <option value="50">50</option>
-          </select>
-          <span class="feed-label" id="feedLabel"></span>
+            <label>Per page:</label>
+            <select id="pageSizeSelect" onchange="loadFeed(1)">
+              <option value="10">10</option>
+              <option value="20" selected>20</option>
+              <option value="50">50</option>
+            </select>
+
+            <span class="feed-label" id="feedLabel"></span>
+          </div>
+
+          <div class="feed-controls-row">
+            <label>Country:</label>
+            <select id="countryFilter" onchange="loadFeed(1)">
+              <option value="">All countries</option>
+            </select>
+
+            <label>Sector:</label>
+            <select id="sectorFilter" onchange="loadFeed(1)">
+              <option value="">All sectors</option>
+            </select>
+
+            <label>Group:</label>
+            <select id="groupFilter" onchange="loadFeed(1)">
+              <option value="">All groups</option>
+            </select>
+
+            <button class="btn btn-ghost btn-xs" id="clearCategoryFiltersBtn" onclick="clearCategoryFilters()" style="display:none">&#10005; Clear category filters</button>
+          </div>
         </div>
 
         <div id="articleList"></div>

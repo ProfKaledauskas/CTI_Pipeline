@@ -271,11 +271,13 @@ def list_sources():
 @app.get("/api/articles")
 def list_articles(
     q: Optional[str] = Query(None, description="Keyword search"),
-    status: Optional[str] = Query("enriched", description="Filter by status"),
+    status: Optional[str] = Query(None, description="Filter by status"),
     source_id: Optional[int] = Query(None, description="Filter by source ID"),
     date_from: Optional[date] = Query(None, description="Published on or after (YYYY-MM-DD)"),
     date_to: Optional[date] = Query(None, description="Published on or before (YYYY-MM-DD)"),
     country: Optional[str] = Query(None, description="Filter by country in categories_json"),
+    sector: Optional[str] = Query(None, description="Filter by sector in categories_json"),
+    group: Optional[str] = Query(None, description="Filter by threat group in categories_json"),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
 ):
@@ -314,6 +316,18 @@ def list_articles(
         )
         params.append(json.dumps([country.strip()]))
 
+    if sector and sector.strip():
+        conditions.append(
+            "a.categories_json::jsonb -> 'sectors' @> %s::jsonb"
+        )
+        params.append(json.dumps([sector.strip()]))
+
+    if group and group.strip():
+        conditions.append(
+            "a.categories_json::jsonb -> 'groups' @> %s::jsonb"
+        )
+        params.append(json.dumps([group.strip()]))
+
     where_clause = ("WHERE " + " AND ".join(conditions)) if conditions else ""
 
     count_sql = f"""
@@ -341,7 +355,17 @@ def list_articles(
         FROM articles a
         LEFT JOIN sources s ON s.id = a.source_id
         {where_clause}
-        ORDER BY COALESCE(a.published_at, a.first_seen_at) DESC NULLS LAST, a.id DESC
+        ORDER BY
+            (
+                COALESCE(jsonb_array_length(a.categories_json::jsonb -> 'countries'), 0) +
+                COALESCE(jsonb_array_length(a.categories_json::jsonb -> 'sectors'),   0) +
+                COALESCE(jsonb_array_length(a.categories_json::jsonb -> 'groups'),    0) +
+                COALESCE(jsonb_array_length(a.indicators_json::jsonb -> 'cves'),      0) +
+                COALESCE(jsonb_array_length(a.indicators_json::jsonb -> 'ips'),       0) +
+                COALESCE(jsonb_array_length(a.indicators_json::jsonb -> 'hashes'),    0)
+            ) DESC,
+            COALESCE(a.published_at, a.first_seen_at) DESC NULLS LAST,
+            a.id DESC
         LIMIT %s OFFSET %s
     """
 

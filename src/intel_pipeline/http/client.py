@@ -32,8 +32,8 @@ class HttpClient:
         return self._local.session
 
     def _get(self, url: str):
-        PERMANENT_ERRORS = {404, 410}
-        TRANSIENT_ERRORS = {401, 403, 429, 500, 502, 503, 504}
+        PERMANENT_ERRORS = {401, 403, 404, 410}
+        TRANSIENT_ERRORS = {429, 500, 502, 503, 504}
 
         max_attempts = 3
         base_delay = 1.0

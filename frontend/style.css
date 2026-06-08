@@ -139,10 +139,22 @@
 
     .feed-controls {
         display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-bottom: 14px;
+    }
+
+    .feed-controls-row {
+        display: flex;
         align-items: center;
         gap: 10px;
-        margin-bottom: 14px;
         flex-wrap: wrap;
+    }
+
+    .feed-controls-row label {
+        font-size: 0.82rem;
+        color: var(--muted);
+        white-space: nowrap;
     }
 
     .feed-controls select,
@@ -158,6 +170,8 @@
         color-scheme: dark;
     }
 
+    .feed-controls-row:last-child select { border-color: #3b5a8a; }
+    .feed-controls-row:last-child select:focus { border-color: var(--accent); }
 
     .feed-label {
         font-family: 'Nimbus Mono PS', 'Courier New', monospace;
@@ -165,30 +179,6 @@
         color: var(--muted);
         margin-left: auto;
     }
-
-    .country-filter-pill {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        background: #818cf820;
-        border: 1px solid #818cf860;
-        color: #818cf8;
-        font-size: 0.78rem;
-        padding: 2px 8px;
-        border-radius: 12px;
-        font-family: 'Nimbus Mono PS', 'Courier New', monospace;
-        white-space: nowrap;
-    }
-    .country-filter-pill button {
-        background: none;
-        border: none;
-        color: #818cf8;
-        cursor: pointer;
-        font-size: 1rem;
-        line-height: 1;
-        padding: 0 2px;
-    }
-    .country-filter-pill button:hover { color: #f85149; }
 
     .article-card {
         background: var(--surface);

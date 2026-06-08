@@ -2,7 +2,6 @@
 let currentPage = 1;
 let currentQuery = "";
 let activeCardId = null;
-let currentCountryFilter = "";
 
 // ── Init ─────────────────────────────────────────────────────────────────
 document.addEventListener("DOMContentLoaded", () => {
@@ -67,16 +66,22 @@ async function loadFeed(page) {
     const dateFrom = document.getElementById("dateFrom").value;
     const dateTo   = document.getElementById("dateTo").value;
     const pageSize = document.getElementById("pageSizeSelect").value;
+    const country  = document.getElementById("countryFilter").value;
+    const sector   = document.getElementById("sectorFilter").value;
+    const group    = document.getElementById("groupFilter").value;
 
     const params = new URLSearchParams({ page, page_size: pageSize });
-    if (status)   params.set("status", status);
-    if (sourceId) params.set("source_id", sourceId);
-    if (dateFrom) params.set("date_from", dateFrom);
-    if (dateTo)   params.set("date_to", dateTo);
+    if (status)       params.set("status", status);
+    if (sourceId)     params.set("source_id", sourceId);
+    if (dateFrom)     params.set("date_from", dateFrom);
+    if (dateTo)       params.set("date_to", dateTo);
     if (currentQuery) params.set("q", currentQuery);
-    if (currentCountryFilter) params.set("country", currentCountryFilter);
+    if (country)      params.set("country", country);
+    if (sector)       params.set("sector", sector);
+    if (group)        params.set("group", group);
 
-    _renderCountryFilterPill();
+    const clearBtn = document.getElementById("clearCategoryFiltersBtn");
+    if (clearBtn) clearBtn.style.display = (country || sector || group) ? "" : "none";
 
     const list = document.getElementById("articleList");
     list.innerHTML = `<div style="text-align:center;padding:40px"><span class="spinner"></span></div>`;
@@ -186,28 +191,15 @@ function clearSearch() {
 }
 
 
-function _renderCountryFilterPill() {
-    let pill = document.getElementById("countryFilterPill");
-    if (!currentCountryFilter) {
-        if (pill) pill.remove();
-        return;
-    }
-    if (!pill) {
-        pill = document.createElement("span");
-        pill.id = "countryFilterPill";
-        pill.className = "country-filter-pill";
-        document.querySelector(".feed-controls").appendChild(pill);
-    }
-    pill.innerHTML = `&#127758; ${currentCountryFilter} <button onclick="clearCountryFilter()" title="Clear country filter">&times;</button>`;
-}
-
-function clearCountryFilter() {
-    currentCountryFilter = "";
+function clearCategoryFilters() {
+    document.getElementById("countryFilter").value = "";
+    document.getElementById("sectorFilter").value = "";
+    document.getElementById("groupFilter").value = "";
     loadFeed(1);
 }
 
 function navigateToFeedByCountryDay(country, day) {
-    currentCountryFilter = country;
+    document.getElementById("countryFilter").value = country;
     document.getElementById("dateFrom").value = day;
     document.getElementById("dateTo").value = day;
     document.getElementById("statusFilter").value = "enriched";
@@ -394,10 +386,22 @@ let CAT_TAXONOMY = {
 async function loadTaxonomy() {
     try {
         const r = await fetch("/api/taxonomy");
-        if (r.ok) CAT_TAXONOMY = await r.json();
+        if (r.ok) {
+            CAT_TAXONOMY = await r.json();
+            _populateFilterDropdown("countryFilter", CAT_TAXONOMY.countries, "All countries");
+            _populateFilterDropdown("sectorFilter",  CAT_TAXONOMY.sectors,   "All sectors");
+            _populateFilterDropdown("groupFilter",   CAT_TAXONOMY.groups,    "All groups");
+        }
     } catch (e) {
         console.warn("Could not load taxonomy from server, editor will be empty", e);
     }
+}
+
+function _populateFilterDropdown(id, values, placeholder) {
+    const sel = document.getElementById(id);
+    if (!sel) return;
+    sel.innerHTML = `<option value="">${placeholder}</option>` +
+        values.map(v => `<option value="${escHtml(v)}">${escHtml(v)}</option>`).join("");
 }
 
 let _catEditorState = { id: null, countries: new Set(), sectors: new Set(), groups: new Set() };
