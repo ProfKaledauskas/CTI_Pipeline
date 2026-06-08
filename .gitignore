@@ -3,10 +3,11 @@
 /.claude
 /.venv
 /data/
-/src/intel_pipeline/__pycache__
-/src/intel_pipeline/analysis/__pycache__
-/src/intel_pipeline/core/__pycache__
-/src/intel_pipeline/db/__pycache__
-/src/intel_pipeline/http/__pycache__
-/src/intel_pipeline/web/__pycache__
-/frontend/__pycache__
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Editable install egg-info
+*.egg-info/
