@@ -63,7 +63,7 @@ SECTOR_KEYWORDS: dict[str, list[str]] = {
     ],
     # CISA Critical Infrastructure Sector 8
     "Energy": [
-        "energy sector", "oil", "gas", "petroleum", "pipeline", "power grid",
+        "energy sector", "oil", "gas", "petroleum", "oil pipeline", "gas pipeline", "power grid",
         "electricity", "electric utility", "utility", "nuclear power",
         "renewable energy", "solar", "wind farm", "refinery",
         "opec", "lng", "coal", "power plant", "electrical grid", "scada",
@@ -104,7 +104,8 @@ SECTOR_KEYWORDS: dict[str, list[str]] = {
         "health record", "ehr", "electronic health record", "fda",
         "nhs", "vaccine", "medical device", "health insurance",
         "medicare", "medicaid", "public health", "health sector",
-        "medical center", "health department", "cdc", "who",
+        "medical center", "health department", "cdc",
+        "world health organization", "who pandemic", "who alert",
         "laboratory", "blood bank",
     ],
     # CISA Critical Infrastructure Sector 13
@@ -130,8 +131,8 @@ SECTOR_KEYWORDS: dict[str, list[str]] = {
     # CISA Critical Infrastructure Sector 15
     "Transportation Systems": [
         "transportation", "aviation", "airline", "airport", "railway",
-        "railroad", "freight", "port", "maritime", "shipping",
-        "logistics", "supply chain", "cargo", "trucking",
+        "railroad", "freight", "seaport", "maritime port", "maritime",
+        "shipping", "logistics", "cargo", "trucking",
         "pipeline transportation", "mass transit", "subway", "public transit",
         "faa", "tsa", "transportation infrastructure", "traffic system",
     ],
@@ -374,34 +375,41 @@ def extract_categories(
 _SNIPPET_CONTEXT = 90  # chars on each side of the match
 
 
-def _get_snippet(corpus: str, pat: re.Pattern) -> str | None:
-    m = pat.search(corpus)
+_HTML_TAG = re.compile(r"<[^>]+>|&[a-zA-Z0-9#]+;")
+
+
+def _get_snippet(corpus: str, pat: re.Pattern) -> tuple[str, str] | None:
+    """Return (snippet_text, matched_word) or None."""
+    clean = _HTML_TAG.sub(" ", corpus)
+    clean = re.sub(r"\s+", " ", clean)
+    m = pat.search(clean)
     if not m:
         return None
+    matched_word = clean[m.start():m.end()]
     raw_start = max(0, m.start() - _SNIPPET_CONTEXT)
-    raw_end = min(len(corpus), m.end() + _SNIPPET_CONTEXT)
+    raw_end = min(len(clean), m.end() + _SNIPPET_CONTEXT)
 
     # Snap start forward to the next word boundary (skip partial word)
     if raw_start > 0:
-        ws = re.search(r"\s", corpus[raw_start:m.start()])
+        ws = re.search(r"\s", clean[raw_start:m.start()])
         if ws:
             raw_start = raw_start + ws.start() + 1
         else:
             raw_start = m.start()  # no space found — start at match
 
     # Snap end back to the previous word boundary (drop partial word)
-    if raw_end < len(corpus):
-        ws = re.search(r"\s(?=\S*$)", corpus[m.end():raw_end])
+    if raw_end < len(clean):
+        ws = re.search(r"\s(?=\S*$)", clean[m.end():raw_end])
         if ws:
             raw_end = m.end() + ws.start()
         else:
             raw_end = m.end()  # no space found — end at match
 
-    snippet = corpus[raw_start:raw_end].strip()
+    snippet = clean[raw_start:raw_end].strip()
     snippet = re.sub(r"\s+", " ", snippet)
     prefix = "…" if raw_start > 0 else ""
-    suffix = "…" if raw_end < len(corpus) else ""
-    return f"{prefix}{snippet}{suffix}"
+    suffix = "…" if raw_end < len(clean) else ""
+    return f"{prefix}{snippet}{suffix}", matched_word
 
 
 def extract_category_snippets(
@@ -428,9 +436,9 @@ def extract_category_snippets(
         if not pat:
             continue
         for corpus in sources:
-            s = _get_snippet(corpus, pat)
-            if s:
-                result["countries"][label] = s
+            r = _get_snippet(corpus, pat)
+            if r:
+                result["countries"][label] = {"text": r[0], "match": r[1]}
                 break
 
     for label in categories.get("sectors", []):
@@ -438,9 +446,9 @@ def extract_category_snippets(
         if not pat:
             continue
         for corpus in sources:
-            s = _get_snippet(corpus, pat)
-            if s:
-                result["sectors"][label] = s
+            r = _get_snippet(corpus, pat)
+            if r:
+                result["sectors"][label] = {"text": r[0], "match": r[1]}
                 break
 
     for label in categories.get("groups", []):
@@ -448,9 +456,9 @@ def extract_category_snippets(
         if not pat:
             continue
         for corpus in sources:
-            s = _get_snippet(corpus, pat)
-            if s:
-                result["groups"][label] = s
+            r = _get_snippet(corpus, pat)
+            if r:
+                result["groups"][label] = {"text": r[0], "match": r[1]}
                 break
 
     return result

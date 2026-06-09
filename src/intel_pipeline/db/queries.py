@@ -478,14 +478,7 @@ def get_pending_articles(
     FROM articles a
     LEFT JOIN sources s ON s.id = a.source_id
     WHERE a.article_text IS NULL
-      AND (
-          a.status = 'discovered'
-          OR (
-              a.status = 'error'
-              AND COALESCE(a.error, '') NOT LIKE %s
-              AND COALESCE(a.error, '') NOT LIKE %s
-            )
-        )
+      AND a.status = 'discovered'
       {source_clause}
     ORDER BY COALESCE(s.priority, 5) ASC,
              COALESCE(a.published_at, a.first_seen_at) DESC NULLS LAST,
@@ -494,7 +487,7 @@ def get_pending_articles(
     FOR UPDATE OF a SKIP LOCKED
     """
 
-    params: list = ["HTTP 404%", "HTTP 410%"]
+    params: list = []
     if source_id is not None:
         params.append(source_id)
     if limit > 0:

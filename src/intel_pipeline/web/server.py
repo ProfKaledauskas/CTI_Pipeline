@@ -147,18 +147,19 @@ _pipeline = PipelineManager()
 # Routes
 # ---------------------------------------------------------------------------
 
-# Serve static frontend files
-_STATIC_DIR = Path(__file__).resolve().parent.parent.parent.parent / "frontend"
-app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
+# Serve React build (ui/dist → frontend/dist), fall back to legacy frontend/
+_REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
+_DIST_DIR  = _REPO_ROOT / "frontend" / "dist"
+_LEGACY_DIR = _REPO_ROOT / "frontend"
+
+_SERVE_DIR = _DIST_DIR if (_DIST_DIR / "index.html").exists() else _LEGACY_DIR
+
+app.mount("/assets", StaticFiles(directory=str(_SERVE_DIR / "assets")), name="assets") if (_SERVE_DIR / "assets").exists() else None
+app.mount("/static", StaticFiles(directory=str(_LEGACY_DIR)), name="static")
 
 
 def _get_conn() -> psycopg.Connection:
     return get_connection(config.DATABASE_DSN)
-
-
-@app.get("/", include_in_schema=False)
-def index():
-    return FileResponse(str(_STATIC_DIR / "index.html"))
 
 
 # ── Pipeline control ────────────────────────────────────────────────────────
@@ -888,3 +889,18 @@ def get_stats():
         raise HTTPException(status_code=500, detail="Database error")
 
     return dict(row)
+
+
+# ── SPA catch-all (must be LAST so API routes match first) ──────────────────
+
+@app.get("/", include_in_schema=False)
+def index():
+    return FileResponse(str(_SERVE_DIR / "index.html"))
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+def spa_fallback(full_path: str):
+    idx = _SERVE_DIR / "index.html"
+    if idx.exists():
+        return FileResponse(str(idx))
+    raise HTTPException(status_code=404)

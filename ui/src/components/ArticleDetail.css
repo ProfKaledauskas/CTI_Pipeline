@@ -1,0 +1,173 @@
+.article-detail {
+  padding: 24px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.detail-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 200px;
+  color: var(--text3);
+}
+
+.detail-header {
+  margin-bottom: 20px;
+}
+
+.detail-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.detail-source {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text3);
+}
+
+.detail-date {
+  font-size: 12px;
+  color: var(--text3);
+  margin-right: auto;
+}
+
+.detail-title {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.4;
+  margin-bottom: 8px;
+}
+
+.detail-url {
+  font-size: 11px;
+  color: var(--text3);
+  word-break: break-all;
+}
+.detail-url:hover { color: var(--accent2); }
+
+.detail-section {
+  padding: 16px 0;
+  border-top: 1px solid var(--border);
+}
+
+.section-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.section-title {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text3);
+  flex: 1;
+  margin-bottom: 10px;
+}
+
+.reviewed-badge {
+  font-size: 11px;
+  color: var(--green);
+  font-weight: 500;
+}
+
+.btn-xs {
+  font-size: 11px;
+  padding: 3px 8px;
+}
+
+.detail-summary {
+  font-size: 13px;
+  color: var(--text2);
+  line-height: 1.6;
+}
+
+.detail-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.no-data {
+  font-size: 12px;
+  color: var(--text3);
+}
+
+.snippet-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.snippet-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border-left: 3px solid transparent;
+}
+
+.snippet-row-country {
+  border-left-color: #1d4ed8;
+}
+.snippet-row-sector {
+  border-left-color: #7e22ce;
+}
+.snippet-row-group {
+  border-left-color: #c2410c;
+}
+
+.snippet-text {
+  font-size: 12px;
+  color: var(--text3);
+  line-height: 1.5;
+  flex: 1;
+}
+
+
+.snip-mark {
+  background: none;
+  font-weight: 700;
+  border-radius: 2px;
+  padding: 0 2px;
+}
+.snip-mark-country { color: #60a5fa; text-decoration: underline; text-decoration-color: #1d4ed8; }
+.snip-mark-sector  { color: #c084fc; text-decoration: underline; text-decoration-color: #7e22ce; }
+.snip-mark-group   { color: #fb923c; text-decoration: underline; text-decoration-color: #c2410c; }
+
+.cited-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cited-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cited-domain {
+  font-size: 11px;
+  color: var(--text3);
+  min-width: 100px;
+  font-weight: 500;
+}
+
+.cited-anchor {
+  font-size: 12px;
+  color: var(--accent2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 400px;
+}

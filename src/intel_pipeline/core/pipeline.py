@@ -8,7 +8,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 MIN_ARTICLE_DATE = datetime(2025, 1, 1, tzinfo=timezone.utc)
-_TERMINAL_STATUSES = frozenset({"enriched", "filtered", "outdated"})
+_TERMINAL_STATUSES = frozenset({"enriched", "filtered", "outdated", "error"})
 
 from .articles import extract_article
 from .feeds import parse_feed

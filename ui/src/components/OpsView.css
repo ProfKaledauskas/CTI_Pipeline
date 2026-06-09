@@ -1,0 +1,193 @@
+.ops-shell {
+  display: flex;
+  height: 100%;
+  overflow: hidden;
+  gap: 0;
+}
+
+.ops-left {
+  width: 280px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--sidebar);
+}
+
+.ops-card {
+  background: var(--surface);
+  border: 1px solid var(--border2);
+  border-radius: var(--radius);
+  padding: 14px;
+}
+
+.ops-card-title {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  margin-bottom: 12px;
+}
+
+.ops-card-desc {
+  font-size: 11px;
+  color: var(--text3);
+  margin-bottom: 10px;
+  line-height: 1.4;
+}
+
+.ops-maint-btn {
+  width: 100%;
+  font-size: 12px;
+  justify-content: center;
+}
+
+.ops-maint-btn-filtered {
+  color: var(--text3);
+  border-color: var(--text3);
+}
+.ops-maint-btn-filtered:hover { color: var(--text); border-color: var(--text); background: var(--surface2); }
+
+.ops-maint-btn-error {
+  color: var(--red);
+  border-color: var(--red);
+}
+.ops-maint-btn-error:hover { background: #450a0a; border-color: var(--red); }
+
+.ops-maint-btn-outdated {
+  color: var(--orange);
+  border-color: var(--orange);
+}
+.ops-maint-btn-outdated:hover { background: #431407; border-color: var(--orange); }
+
+.ops-maint-btn-initdb {
+  color: var(--accent2);
+  border-color: var(--accent2);
+}
+.ops-maint-btn-initdb:hover { background: #0c1a2e; border-color: var(--accent2); }
+
+.ops-source-select {
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--border2);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+  padding: 6px 8px;
+  font-size: 12px;
+  margin-bottom: 10px;
+  outline: none;
+}
+
+.ops-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pipeline-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-weight: 600;
+}
+.badge-idle     { background: var(--surface2); color: var(--text3); }
+.badge-running  { background: #052e16; color: var(--green); }
+.badge-stopping { background: #431407; color: var(--orange); }
+.badge-done     { background: var(--surface2); color: var(--green); }
+.badge-error    { background: #450a0a; color: var(--red); }
+
+.ops-timing {
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--text3);
+}
+
+.ops-right {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ops-log-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--sidebar);
+  flex-shrink: 0;
+}
+
+.ops-log-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text2);
+}
+
+.log-filter-tabs {
+  display: flex;
+  gap: 2px;
+  flex: 1;
+}
+
+.log-tab {
+  padding: 3px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text3);
+  font-size: 11px;
+  transition: all 0.12s;
+}
+.log-tab:hover { color: var(--text); background: var(--surface); }
+.log-tab.active { background: var(--surface2); color: var(--text); border-color: var(--border2); }
+
+.ops-log {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 14px;
+  font-family: 'JetBrains Mono', 'Cascadia Code', 'Fira Mono', monospace;
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.log-placeholder { color: var(--text3); }
+
+.log-line {
+  display: flex;
+  gap: 8px;
+  padding: 1px 0;
+}
+.log-ts { color: var(--text3); white-space: nowrap; flex-shrink: 0; }
+.log-msg { color: var(--text2); word-break: break-all; }
+
+.log-warning  .log-msg { color: var(--yellow); }
+.log-error    .log-msg { color: var(--red); }
+.log-critical .log-msg { color: var(--red); font-weight: 700; }
+.log-info     .log-msg { color: var(--text2); }
+.log-debug    .log-msg { color: var(--text3); }
+
+/* Worker colour accents on the timestamp */
+.log-worker-gather     .log-ts { color: #38bdf8; }
+.log-worker-enrich     .log-ts { color: #34d399; }
+.log-worker-categorize .log-ts { color: #a78bfa; }
+.log-worker-system     .log-ts { color: var(--text3); }
+
+/* Worker tag pill */
+.log-worker-tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 3px;
+  flex-shrink: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.tag-gather     { background: #0c4a6e; color: #38bdf8; }
+.tag-enrich     { background: #064e3b; color: #34d399; }
+.tag-categorize { background: #2e1065; color: #a78bfa; }
+.tag-system     { background: var(--surface2); color: var(--text3); }
