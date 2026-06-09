@@ -46,11 +46,6 @@ export default function Sidebar({ tab, setTab, stats, onAddSource, onRefreshStat
             <button className="stats-refresh-btn" onClick={onRefreshStats} title="Refresh stats">↻</button>
           </div>
           <div className="stats-row">
-            <span className="stats-dot" style={{ background: 'transparent' }} />
-            <span className="stats-key">Total</span>
-            <span className="stats-val">{(stats.total ?? 0).toLocaleString()}</span>
-          </div>
-          <div className="stats-row">
             <span className="stats-dot dot-enriched" />
             <span className="stats-key">Enriched</span>
             <span className="stats-val">{(stats.enriched ?? 0).toLocaleString()}</span>
@@ -74,6 +69,10 @@ export default function Sidebar({ tab, setTab, stats, onAddSource, onRefreshStat
             <span className="stats-dot" style={{ background: 'var(--purple)' }} />
             <span className="stats-key">Labeled</span>
             <span className="stats-val">{(stats.labeled ?? 0).toLocaleString()}</span>
+          </div>
+          <div className="stats-row stats-row-total">
+            <span className="stats-key">Total</span>
+            <span className="stats-val">{(stats.total ?? 0).toLocaleString()}</span>
           </div>
         </div>
       )}

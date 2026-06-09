@@ -138,6 +138,12 @@
 }
 .stats-refresh-btn:hover { color: var(--text); background: var(--surface2); }
 
+.stats-row-total {
+  border-top: 1px solid var(--border);
+  margin-top: 4px;
+  padding-top: 6px;
+}
+
 .stats-row {
   display: flex;
   align-items: center;

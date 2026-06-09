@@ -27,6 +27,7 @@ EXEMPT_DOMAINS: frozenset[str] = frozenset({
     "cyberlaw.ccdcoe.org",
     "levelblue.com",
     "strikeready.com",
+    "theregister.com",
 })
 
 _CYBER_TERMS: list[str] = [
