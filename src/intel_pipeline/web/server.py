@@ -279,6 +279,7 @@ def list_articles(
     country: Optional[str] = Query(None, description="Filter by country in categories_json"),
     sector: Optional[str] = Query(None, description="Filter by sector in categories_json"),
     group: Optional[str] = Query(None, description="Filter by threat group in categories_json"),
+    sort: Optional[str] = Query(None, description="Sort order: 'recent' = first_seen_at DESC, 'pubdate' = published_at DESC, default = relevance"),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
 ):
@@ -337,6 +338,21 @@ def list_articles(
         {where_clause}
     """
 
+    _relevance_order = (
+        "("
+        "COALESCE(jsonb_array_length(a.categories_json::jsonb -> 'countries'), 0) +"
+        "COALESCE(jsonb_array_length(a.categories_json::jsonb -> 'sectors'),   0) +"
+        "COALESCE(jsonb_array_length(a.categories_json::jsonb -> 'groups'),    0) +"
+        "COALESCE(jsonb_array_length(a.indicators_json::jsonb -> 'cves'),      0) +"
+        "COALESCE(jsonb_array_length(a.indicators_json::jsonb -> 'ips'),       0) +"
+        "COALESCE(jsonb_array_length(a.indicators_json::jsonb -> 'hashes'),    0)"
+        ") DESC, COALESCE(a.published_at, a.first_seen_at) DESC NULLS LAST, a.id DESC"
+    )
+    _order_by = {
+        "recent":  "a.first_seen_at DESC NULLS LAST, a.id DESC",
+        "pubdate": "COALESCE(a.published_at, a.first_seen_at) DESC NULLS LAST, a.id DESC",
+    }.get(sort or "", _relevance_order)
+
     data_sql = f"""
         SELECT
             a.id,
@@ -356,17 +372,7 @@ def list_articles(
         FROM articles a
         LEFT JOIN sources s ON s.id = a.source_id
         {where_clause}
-        ORDER BY
-            (
-                COALESCE(jsonb_array_length(a.categories_json::jsonb -> 'countries'), 0) +
-                COALESCE(jsonb_array_length(a.categories_json::jsonb -> 'sectors'),   0) +
-                COALESCE(jsonb_array_length(a.categories_json::jsonb -> 'groups'),    0) +
-                COALESCE(jsonb_array_length(a.indicators_json::jsonb -> 'cves'),      0) +
-                COALESCE(jsonb_array_length(a.indicators_json::jsonb -> 'ips'),       0) +
-                COALESCE(jsonb_array_length(a.indicators_json::jsonb -> 'hashes'),    0)
-            ) DESC,
-            COALESCE(a.published_at, a.first_seen_at) DESC NULLS LAST,
-            a.id DESC
+        ORDER BY {_order_by}
         LIMIT %s OFFSET %s
     """
 

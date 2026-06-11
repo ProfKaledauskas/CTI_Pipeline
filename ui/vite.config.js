@@ -6,6 +6,7 @@ export default defineConfig({
   build: {
     outDir: '../frontend/dist',
     emptyOutDir: true,
+    chunkSizeWarningLimit: 700,
   },
   server: {
     proxy: {

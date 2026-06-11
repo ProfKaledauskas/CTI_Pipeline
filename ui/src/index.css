@@ -87,8 +87,8 @@ select { color-scheme: dark; }
 .dot-enriched   { background: var(--green); box-shadow: 0 0 4px var(--green); }
 .dot-discovered { background: var(--yellow); }
 .dot-error      { background: var(--red); }
-.dot-filtered   { background: var(--text3); }
-.dot-outdated   { background: var(--orange); }
+.dot-filtered   { background: #64748b; }
+.dot-outdated   { background: #92400e; }
 
 /* Spinner */
 @keyframes spin { to { transform: rotate(360deg); } }

@@ -58,10 +58,10 @@
 .ops-maint-btn-error:hover { background: #450a0a; border-color: var(--red); }
 
 .ops-maint-btn-outdated {
-  color: var(--orange);
-  border-color: var(--orange);
+  color: #d97706;
+  border-color: #92400e;
 }
-.ops-maint-btn-outdated:hover { background: #431407; border-color: var(--orange); }
+.ops-maint-btn-outdated:hover { background: #1c0f00; border-color: #d97706; }
 
 .ops-maint-btn-initdb {
   color: var(--accent2);

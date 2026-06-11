@@ -24,7 +24,7 @@ export default function FeedView({ taxonomy, onStatsChange }) {
   const startW = useRef(0)
 
   const [filters, setFilters] = useState({
-    status: '', source: '', dateFrom: '', dateTo: '',
+    status: '', source: '', sort: '', dateFrom: '', dateTo: '',
     country: '', sector: '', group: '',
   })
 
@@ -38,6 +38,7 @@ export default function FeedView({ taxonomy, onStatsChange }) {
     if (filters.country)  params.set('country',   filters.country)
     if (filters.sector)   params.set('sector',    filters.sector)
     if (filters.group)    params.set('group',     filters.group)
+    if (filters.sort)     params.set('sort',      filters.sort)
     if (query)            params.set('q',         query)
 
     try {

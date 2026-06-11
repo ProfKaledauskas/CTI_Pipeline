@@ -5,6 +5,7 @@ const NAV = [
   { id: 'sources',   icon: '📡', label: 'Sources' },
   { id: 'ops',       icon: '⚙️',  label: 'Pipeline' },
   { id: 'dashboard', icon: '📊', label: 'Dashboard' },
+  { id: 'help',      icon: '?',  label: 'Help' },
 ]
 
 export default function Sidebar({ tab, setTab, stats, onAddSource, onRefreshStats, collapsed, onToggle }) {
@@ -64,6 +65,11 @@ export default function Sidebar({ tab, setTab, stats, onAddSource, onRefreshStat
             <span className="stats-dot dot-filtered" />
             <span className="stats-key">Filtered</span>
             <span className="stats-val">{(stats.filtered ?? 0).toLocaleString()}</span>
+          </div>
+          <div className="stats-row">
+            <span className="stats-dot dot-outdated" />
+            <span className="stats-key">Outdated</span>
+            <span className="stats-val">{(stats.outdated ?? 0).toLocaleString()}</span>
           </div>
           <div className="stats-row">
             <span className="stats-dot" style={{ background: 'var(--purple)' }} />

@@ -1,60 +1,102 @@
 .filterbar {
+  background: var(--sidebar);
+  border-bottom: 1px solid var(--border);
+  padding: 0;
+  flex-shrink: 0;
+}
+
+/* Toggle row — always visible */
+.filterbar-toggle-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: nowrap;
-  background: var(--sidebar);
-  border-bottom: 1px solid var(--border);
-  padding: 7px 16px;
-  flex-shrink: 0;
-  overflow-x: auto;
+  padding: 8px 16px;
 }
 
-.filter-date-group {
+.filterbar-toggle-btn {
   display: flex;
   align-items: center;
+  gap: 6px;
+  background: none;
+  border: none;
+  color: var(--text2);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.filterbar-toggle-btn:hover { color: var(--text); }
+
+.filterbar-toggle-icon {
+  font-size: 10px;
+  color: var(--text3);
+}
+
+.filterbar-badge {
+  background: var(--accent2);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  border-radius: 8px;
+  padding: 1px 5px;
+  line-height: 1.4;
+}
+
+/* Expanded grid */
+.filterbar-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 24px;
+  padding: 4px 16px 14px;
+}
+
+/* Each label+control pair */
+.filter-field {
+  display: flex;
+  flex-direction: column;
   gap: 4px;
 }
 
-.filter-divider {
-  width: 1px;
-  height: 18px;
-  background: var(--border2);
-  flex-shrink: 0;
-}
-
-.filter-select-wrap {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  flex-shrink: 0;
-}
-
 .filter-label {
-  font-size: 11px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
   color: var(--text3);
   white-space: nowrap;
 }
 
 .filter-select {
+  width: 100%;
   background: var(--surface);
   border: 1px solid var(--border2);
   border-radius: var(--radius-sm);
   color: var(--text);
-  padding: 4px 8px;
+  padding: 5px 8px;
   font-size: 12px;
   outline: none;
   cursor: pointer;
-  max-width: 160px;
 }
 .filter-select:focus { border-color: var(--accent2); }
 
+/* Date range — side by side inside the field */
+.filter-date-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+
 .filter-date {
+  flex: 1;
+  min-width: 0;
   background: var(--surface);
   border: 1px solid var(--border2);
   border-radius: var(--radius-sm);
   color: var(--text);
-  padding: 4px 8px;
+  padding: 5px 8px;
   font-size: 12px;
   outline: none;
   color-scheme: dark;
@@ -64,6 +106,7 @@
 .filter-sep {
   color: var(--text3);
   font-size: 12px;
+  flex-shrink: 0;
 }
 
 .filter-clear {

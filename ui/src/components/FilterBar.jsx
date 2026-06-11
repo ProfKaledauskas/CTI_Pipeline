@@ -1,7 +1,8 @@
+import { useState, useEffect } from 'react'
 import './FilterBar.css'
 
 const STATUS_OPTS = [
-  { value: '', label: 'All statuses' },
+  { value: '',           label: 'All statuses' },
   { value: 'enriched',   label: 'Enriched' },
   { value: 'discovered', label: 'Discovered' },
   { value: 'error',      label: 'Error' },
@@ -9,70 +10,116 @@ const STATUS_OPTS = [
   { value: 'outdated',   label: 'Outdated' },
 ]
 
+const SORT_OPTS = [
+  { value: '',        label: 'Most relevant' },
+  { value: 'recent',  label: 'Recently added' },
+  { value: 'pubdate', label: 'Publish date' },
+]
+
+const EMPTY = { status: '', source: '', sort: '', dateFrom: '', dateTo: '', country: '', sector: '', group: '' }
+
 export default function FilterBar({ filters, setFilters, taxonomy }) {
+  const [sources, setSources] = useState([])
+  const [open, setOpen] = useState(false)
+
+  useEffect(() => {
+    fetch('/api/sources')
+      .then(r => r.ok ? r.json() : [])
+      .then(d => setSources(d))
+      .catch(() => {})
+  }, [])
+
   const set = (key, val) => setFilters(f => ({ ...f, [key]: val }))
-  const hasActive = Object.values(filters).some(Boolean)
+  const activeCount = Object.values(filters).filter(Boolean).length
 
   return (
-    <div className="filterbar">
-      <Select label="Status" value={filters.status} onChange={v => set('status', v)}>
-        {STATUS_OPTS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-      </Select>
+    <div className={`filterbar ${open ? 'filterbar-open' : ''}`}>
+      <div className="filterbar-toggle-row">
+        <button className="filterbar-toggle-btn" onClick={() => setOpen(o => !o)}>
+          <span className="filterbar-toggle-icon">{open ? '▾' : '▸'}</span>
+          Filters
+          {activeCount > 0 && <span className="filterbar-badge">{activeCount}</span>}
+        </button>
 
-      <div className="filter-date-group">
-        <input
-          className="filter-date"
-          type="date"
-          value={filters.dateFrom}
-          onChange={e => set('dateFrom', e.target.value)}
-          title="From date"
-        />
-        <span className="filter-sep">–</span>
-        <input
-          className="filter-date"
-          type="date"
-          value={filters.dateTo}
-          onChange={e => set('dateTo', e.target.value)}
-          title="To date"
-        />
+        {activeCount > 0 && (
+          <button className="btn btn-ghost filter-clear" onClick={() => setFilters(EMPTY)}>
+            ✕ Clear
+          </button>
+        )}
       </div>
 
-      <div className="filter-divider" />
+      {open && (
+        <div className="filterbar-grid">
+          <Field label="Status">
+            <select className="filter-select" value={filters.status} onChange={e => set('status', e.target.value)}>
+              {STATUS_OPTS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </Field>
 
-      <Select label="Country" value={filters.country} onChange={v => set('country', v)}>
-        <option value="">All countries</option>
-        {taxonomy.countries.map(c => <option key={c} value={c}>{c}</option>)}
-      </Select>
+          <Field label="Source">
+            <select className="filter-select" value={filters.source} onChange={e => set('source', e.target.value)}>
+              <option value="">All sources</option>
+              {sources.map(s => <option key={s.id} value={s.id}>{s.name || s.domain}</option>)}
+            </select>
+          </Field>
 
-      <Select label="Sector" value={filters.sector} onChange={v => set('sector', v)}>
-        <option value="">All sectors</option>
-        {taxonomy.sectors.map(s => <option key={s} value={s}>{s}</option>)}
-      </Select>
+          <Field label="Sort">
+            <select className="filter-select" value={filters.sort} onChange={e => set('sort', e.target.value)}>
+              {SORT_OPTS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </Field>
 
-      <Select label="Group" value={filters.group} onChange={v => set('group', v)}>
-        <option value="">All groups</option>
-        {taxonomy.groups.map(g => <option key={g} value={g}>{g}</option>)}
-      </Select>
+          <Field label="Date range">
+            <div className="filter-date-group">
+              <input
+                className="filter-date"
+                type="date"
+                value={filters.dateFrom}
+                onChange={e => set('dateFrom', e.target.value)}
+                title="From"
+              />
+              <span className="filter-sep">–</span>
+              <input
+                className="filter-date"
+                type="date"
+                value={filters.dateTo}
+                onChange={e => set('dateTo', e.target.value)}
+                title="To"
+              />
+            </div>
+          </Field>
 
-      {hasActive && (
-        <button
-          className="btn btn-ghost filter-clear"
-          onClick={() => setFilters({ status: '', source: '', dateFrom: '', dateTo: '', country: '', sector: '', group: '' })}
-        >
-          ✕ Clear
-        </button>
+          <Field label="Country">
+            <select className="filter-select" value={filters.country} onChange={e => set('country', e.target.value)}>
+              <option value="">All countries</option>
+              {taxonomy.countries.map(c => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </Field>
+
+          <Field label="Sector">
+            <select className="filter-select" value={filters.sector} onChange={e => set('sector', e.target.value)}>
+              <option value="">All sectors</option>
+              {taxonomy.sectors.map(s => <option key={s} value={s}>{s}</option>)}
+            </select>
+          </Field>
+
+          <Field label="Group">
+            <select className="filter-select" value={filters.group} onChange={e => set('group', e.target.value)}>
+              <option value="">All groups</option>
+              {taxonomy.groups.map(g => <option key={g} value={g}>{g}</option>)}
+            </select>
+          </Field>
+        </div>
       )}
     </div>
   )
 }
 
-function Select({ label, value, onChange, children }) {
+function Field({ label, children }) {
   return (
-    <label className="filter-select-wrap">
+    <label className="filter-field">
       <span className="filter-label">{label}</span>
-      <select className="filter-select" value={value} onChange={e => onChange(e.target.value)}>
-        {children}
-      </select>
+      {children}
     </label>
   )
 }

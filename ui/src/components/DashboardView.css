@@ -21,25 +21,27 @@
 
 .dash-title { font-size: 14px; font-weight: 600; color: var(--text); }
 
+/* Stat row */
 .dash-stats {
   display: flex;
-  gap: 12px;
-  padding: 16px 20px;
+  gap: 10px;
+  padding: 14px 20px;
   border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
+  background: var(--sidebar);
 }
 
 .stat-card {
   background: var(--surface);
   border: 1px solid var(--border2);
   border-radius: var(--radius);
-  padding: 14px 18px;
-  min-width: 120px;
+  padding: 12px 16px;
+  min-width: 110px;
   flex: 1;
 }
 
 .stat-val {
-  font-size: 24px;
+  font-size: 22px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -47,17 +49,27 @@
 }
 
 .stat-label {
-  font-size: 11px;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
   color: var(--text3);
 }
 
-.dash-charts {
+/* Main body */
+.dash-body {
   display: flex;
+  flex-direction: column;
   gap: 12px;
   padding: 16px 20px;
+}
+
+.dash-row {
+  display: flex;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
+/* Cards */
 .dash-chart-card {
   background: var(--surface);
   border: 1px solid var(--border2);
@@ -65,67 +77,139 @@
   padding: 16px;
   flex: 1;
   min-width: 280px;
-  max-width: 500px;
 }
+
+.dash-card-wide { flex: 2; min-width: 380px; }
+.dash-card-full { flex: 1 1 100%; }
 
 .chart-title {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: var(--text3);
+  margin-bottom: 14px;
+}
+
+/* Tooltip */
+.dash-tooltip {
+  background: #181d28;
+  border: 1px solid #2e3a50;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 11px;
+  color: #cdd5e0;
+  pointer-events: none;
+}
+.dash-tt-label {
   font-size: 11px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--text3);
-  margin-bottom: 12px;
+  color: #cdd5e0;
+  margin-bottom: 4px;
 }
-
-.dash-groups {
-  margin: 0 20px 20px;
-  background: var(--surface);
-  border: 1px solid var(--border2);
-  border-radius: var(--radius);
-  padding: 16px;
-}
-
-.groups-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 10px;
-}
-
-.group-row {
+.dash-tt-row {
+  font-size: 11px;
+  color: #8b95a8;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
 }
 
-.group-name {
+/* Source breakdown table */
+.source-table {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.source-table-head,
+.source-table-row {
+  display: grid;
+  grid-template-columns: 180px 1fr 72px 80px 56px;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 0;
+}
+
+.source-table-head {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 6px;
+  margin-bottom: 2px;
+}
+
+.source-table-head span {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text3);
+}
+
+.source-table-row:hover { background: var(--surface2); border-radius: 4px; }
+
+.source-col-name {
   font-size: 12px;
   color: var(--text2);
-  min-width: 160px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.group-bar-wrap {
-  flex: 1;
+.source-col-bar { display: flex; align-items: center; }
+
+.source-bar-track {
+  display: flex;
+  width: 100%;
   height: 6px;
-  background: var(--surface2);
   border-radius: 3px;
   overflow: hidden;
+  background: var(--surface2);
 }
 
-.group-bar {
+.source-bar-seg {
   height: 100%;
-  background: var(--orange);
-  border-radius: 3px;
-  transition: width 0.4s ease;
+  opacity: 0.8;
+  transition: width 0.3s ease;
 }
 
-.group-count {
+.source-col-num {
   font-size: 11px;
-  color: var(--text3);
-  min-width: 28px;
-  text-align: right;
   font-variant-numeric: tabular-nums;
+  color: var(--text3);
+  text-align: right;
+}
+
+/* APT timeline header */
+.dash-apt-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.dash-apt-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.dash-apt-tab {
+  background: var(--surface2);
+  border: 1px solid var(--border2);
+  border-radius: 99px;
+  color: var(--text3);
+  font-size: 10px;
+  font-weight: 500;
+  padding: 3px 8px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+  white-space: nowrap;
+}
+.dash-apt-tab:hover { color: var(--text2); border-color: var(--text3); }
+.dash-apt-tab.active {
+  background: #431407;
+  border-color: #f97316;
+  color: #f97316;
 }

@@ -1,11 +1,13 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, lazy, Suspense } from 'react'
 import Sidebar from './components/Sidebar.jsx'
 import FeedView from './components/FeedView.jsx'
 import SourcesView from './components/SourcesView.jsx'
 import OpsView from './components/OpsView.jsx'
-import DashboardView from './components/DashboardView.jsx'
+import HelpView from './components/HelpView.jsx'
 import AddSourceModal from './components/AddSourceModal.jsx'
 import './App.css'
+
+const DashboardView = lazy(() => import('./components/DashboardView.jsx'))
 
 export default function App() {
   const [tab, setTab] = useState('feed')
@@ -50,8 +52,11 @@ export default function App() {
           <OpsView onStatsChange={loadStats} />
         )}
         {tab === 'dashboard' && (
-          <DashboardView onNavigateFeed={() => setTab('feed')} />
+          <Suspense fallback={<div className="dash-loading"><span className="spinner" /></div>}>
+            <DashboardView onNavigateFeed={() => setTab('feed')} />
+          </Suspense>
         )}
+        {tab === 'help' && <HelpView />}
       </main>
 
       {showAddSource && (
