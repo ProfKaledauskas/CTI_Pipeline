@@ -30,23 +30,5 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  pipeline:
-    build: .
-    container_name: intel-pipeline-runner
-    command: >
-      sh -c "while true; do
-        python -m intel_pipeline.main;
-        echo 'Pipeline run complete. Sleeping 1 hour...';
-        sleep 3600;
-      done"
-    env_file:
-      - .env
-    environment:
-      INTEL_DB_HOST: postgres
-    depends_on:
-      postgres:
-        condition: service_healthy
-    restart: unless-stopped
-
 volumes:
   intel_pipeline_postgres:
