@@ -39,10 +39,12 @@ class RobotsCache:
         with self._lock:
             if domain in self._cache:
                 return self._cache[domain]
-        # Fetch outside the lock so we don't block all threads on one slow HTTP call
+        # Fetch outside the lock so we don't block all threads on one
+        # slow HTTP call
         result = self._fetch(domain, base_url)
         with self._lock:
-            # Another thread may have populated it while we fetched — keep first writer
+            # Another thread may have populated it while we fetched —
+            # keep first writer
             return self._cache.setdefault(domain, result)
 
     def is_allowed(self, url: str) -> bool:

@@ -20,10 +20,15 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .. import config
-from ..db import get_connection
-from ..db.queries import purge_discards, mark_article_categorized, set_source_priority, get_cited_domains
-from ..utils import domain_from_url, base_url_from_url, normalize_url
 from ..analysis.categories import extract_category_snippets
+from ..db import get_connection
+from ..db.queries import (
+    get_cited_domains,
+    mark_article_categorized,
+    purge_discards,
+    set_source_priority,
+)
+from ..utils import base_url_from_url, domain_from_url, normalize_url
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +38,7 @@ app = FastAPI(title="Threat Intelligence Pipeline", version="1.0.0")
 # ---------------------------------------------------------------------------
 # Pipeline manager
 # ---------------------------------------------------------------------------
+
 
 def _worker_tag(thread_name: str) -> str:
     """Map a thread name to a worker category for log filtering."""
@@ -47,19 +53,24 @@ def _worker_tag(thread_name: str) -> str:
 
 class _WebLogHandler(logging.Handler):
     """Captures log records into a fixed-size ring buffer for the UI."""
+
     def __init__(self, buf: deque):
         super().__init__()
         self._buf = buf
 
     def emit(self, record: logging.LogRecord):
         thread_name = threading.current_thread().name
-        self._buf.append({
-            "ts": datetime.fromtimestamp(record.created, tz=timezone.utc).isoformat(),
-            "level": record.levelname,
-            "worker": _worker_tag(thread_name),
-            "thread": thread_name,
-            "msg": self.format(record),
-        })
+        self._buf.append(
+            {
+                "ts": datetime.fromtimestamp(
+                    record.created, tz=timezone.utc
+                ).isoformat(),
+                "level": record.levelname,
+                "worker": _worker_tag(thread_name),
+                "thread": thread_name,
+                "msg": self.format(record),
+            }
+        )
 
 
 class PipelineManager:
@@ -67,7 +78,7 @@ class PipelineManager:
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._stop_event: threading.Event | None = None
-        self._status = "idle"       # idle | running | stopping | done | error
+        self._status = "idle"  # idle | running | stopping | done | error
         self._started_at: str | None = None
         self._finished_at: str | None = None
         self._error: str | None = None
@@ -75,7 +86,13 @@ class PipelineManager:
         self._handler = _WebLogHandler(self._logs)
         self._handler.setFormatter(logging.Formatter("%(name)s — %(message)s"))
 
-    def _run(self, stop_event: threading.Event, source_id: int | None, force: bool, stage: str | None):
+    def _run(
+        self,
+        stop_event: threading.Event,
+        source_id: int | None,
+        force: bool,
+        stage: str | None,
+    ):
         attached = []
         for name in ("intel_pipeline", "src.intel_pipeline"):
             lg = logging.getLogger(name)
@@ -84,7 +101,13 @@ class PipelineManager:
             attached.append(lg)
         try:
             from ..core.pipeline import run_pipeline
-            run_pipeline(stop_event=stop_event, source_id=source_id, force=force, stage=stage)
+
+            run_pipeline(
+                stop_event=stop_event,
+                source_id=source_id,
+                force=force,
+                stage=stage,
+            )
             with self._lock:
                 self._status = "idle"
         except Exception as exc:
@@ -98,7 +121,12 @@ class PipelineManager:
             with self._lock:
                 self._finished_at = datetime.now(timezone.utc).isoformat()
 
-    def start(self, source_id: int | None = None, force: bool = False, stage: str | None = None) -> str:
+    def start(
+        self,
+        source_id: int | None = None,
+        force: bool = False,
+        stage: str | None = None,
+    ) -> str:
         with self._lock:
             if self._thread and self._thread.is_alive():
                 return "already_running"
@@ -109,7 +137,10 @@ class PipelineManager:
             self._started_at = datetime.now(timezone.utc).isoformat()
             self._finished_at = None
             self._thread = threading.Thread(
-                target=self._run, args=(self._stop_event, source_id, force, stage), daemon=True, name="pipeline"
+                target=self._run,
+                args=(self._stop_event, source_id, force, stage),
+                daemon=True,
+                name="pipeline",
             )
             self._thread.start()
         return "started"
@@ -149,12 +180,14 @@ _pipeline = PipelineManager()
 
 # Serve React build (ui/dist → frontend/dist), fall back to legacy frontend/
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
-_DIST_DIR  = _REPO_ROOT / "frontend" / "dist"
+_DIST_DIR = _REPO_ROOT / "frontend" / "dist"
 _LEGACY_DIR = _REPO_ROOT / "frontend"
 
 _SERVE_DIR = _DIST_DIR if (_DIST_DIR / "index.html").exists() else _LEGACY_DIR
 
-app.mount("/assets", StaticFiles(directory=str(_SERVE_DIR / "assets")), name="assets") if (_SERVE_DIR / "assets").exists() else None
+app.mount(
+    "/assets", StaticFiles(directory=str(_SERVE_DIR / "assets")), name="assets"
+) if (_SERVE_DIR / "assets").exists() else None
 app.mount("/static", StaticFiles(directory=str(_LEGACY_DIR)), name="static")
 
 
@@ -164,33 +197,58 @@ def _get_conn() -> psycopg.Connection:
 
 # ── Pipeline control ────────────────────────────────────────────────────────
 
+
 @app.post("/api/pipeline/start")
 def pipeline_start(
-    source_id: Optional[int] = Query(None, description="Restrict run to a single source"),
-    force: bool = Query(False, description="Bypass interval gates (single-source only)"),
-    stage: Optional[str] = Query(None, description="Pipeline stage: 'ingest', 'enrich', or omit for all"),
+    source_id: Optional[int] = Query(
+        None, description="Restrict run to a single source"
+    ),
+    force: bool = Query(
+        False, description="Bypass interval gates (single-source only)"
+    ),
+    stage: Optional[str] = Query(
+        None, description="Pipeline stage: 'ingest', 'enrich', or omit for all"
+    ),
 ):
     if stage is not None and stage not in ("ingest", "enrich", "categorize"):
-        raise HTTPException(status_code=400, detail="stage must be 'ingest', 'enrich', 'categorize', or omitted")
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "stage must be 'ingest', 'enrich', 'categorize', or omitted"
+            ),
+        )
     if source_id is not None:
         try:
             with _get_conn() as conn:
                 with conn.cursor() as cur:
-                    cur.execute("SELECT id FROM sources WHERE id = %s", (source_id,))
+                    cur.execute(
+                        "SELECT id FROM sources WHERE id = %s", (source_id,)
+                    )
                     if cur.fetchone() is None:
-                        raise HTTPException(status_code=404, detail="Source not found")
+                        raise HTTPException(
+                            status_code=404, detail="Source not found"
+                        )
         except HTTPException:
             raise
         except Exception as exc:
-            logger.error("DB error validating source_id %s: %s", source_id, exc)
+            logger.error(
+                "DB error validating source_id %s: %s", source_id, exc
+            )
             raise HTTPException(status_code=500, detail="Database error")
     elif force:
         raise HTTPException(status_code=400, detail="force requires source_id")
 
     result = _pipeline.start(source_id=source_id, force=force, stage=stage)
     if result == "already_running":
-        raise HTTPException(status_code=409, detail="Pipeline is already running")
-    return {"result": result, "source_id": source_id, "force": force, "stage": stage}
+        raise HTTPException(
+            status_code=409, detail="Pipeline is already running"
+        )
+    return {
+        "result": result,
+        "source_id": source_id,
+        "force": force,
+        "stage": stage,
+    }
 
 
 @app.post("/api/pipeline/stop")
@@ -221,30 +279,36 @@ def list_sources():
             s.domain,
             s.base_url,
             s.priority,
-            COUNT(a.id)                                              AS article_count,
-            COUNT(a.id) FILTER (WHERE a.status = 'enriched')        AS enriched_count,
-            COUNT(a.id) FILTER (WHERE a.status = 'discovered')      AS discovered_count,
-            COUNT(a.id) FILTER (WHERE a.status = 'error')           AS error_count,
-            COUNT(a.id) FILTER (WHERE a.status = 'filtered')        AS filtered_count,
-            COUNT(a.id) FILTER (WHERE a.status = 'outdated')        AS outdated_count,
-            MAX(a.published_at)                                      AS latest_article_at,
-            MAX(a.first_seen_at)                                     AS last_seen_at,
+            COUNT(a.id) AS article_count,
+            COUNT(a.id) FILTER (WHERE a.status = 'enriched') AS enriched_count,
+            COUNT(a.id) FILTER (WHERE a.status = 'discovered')
+                AS discovered_count,
+            COUNT(a.id) FILTER (WHERE a.status = 'error') AS error_count,
+            COUNT(a.id) FILTER (WHERE a.status = 'filtered') AS filtered_count,
+            COUNT(a.id) FILTER (WHERE a.status = 'outdated') AS outdated_count,
+            MAX(a.published_at) AS latest_article_at,
+            MAX(a.first_seen_at) AS last_seen_at,
             (SELECT COUNT(*) FROM discovery_endpoints de
-             WHERE de.source_id = s.id)                             AS endpoint_count,
+             WHERE de.source_id = s.id) AS endpoint_count,
             (SELECT COUNT(*) FROM discovery_endpoints de
-             WHERE de.source_id = s.id AND de.last_error IS NOT NULL) AS endpoint_error_count,
+             WHERE de.source_id = s.id
+               AND de.last_error IS NOT NULL) AS endpoint_error_count,
             (SELECT COUNT(*) FROM discovery_endpoints de
-             WHERE de.source_id = s.id AND de.endpoint_type = 'feed') AS feed_count,
+             WHERE de.source_id = s.id
+               AND de.endpoint_type = 'feed') AS feed_count,
             (SELECT de.last_checked_at FROM discovery_endpoints de
              WHERE de.source_id = s.id AND de.endpoint_type = 'feed'
-             ORDER BY de.last_checked_at DESC NULLS LAST LIMIT 1)   AS feed_last_checked_at,
+             ORDER BY de.last_checked_at DESC NULLS LAST
+             LIMIT 1) AS feed_last_checked_at,
             (SELECT de.last_success_at FROM discovery_endpoints de
              WHERE de.source_id = s.id AND de.endpoint_type = 'feed'
-             ORDER BY de.last_success_at DESC NULLS LAST LIMIT 1)   AS feed_last_success_at,
+             ORDER BY de.last_success_at DESC NULLS LAST
+             LIMIT 1) AS feed_last_success_at,
             (SELECT de.last_error FROM discovery_endpoints de
              WHERE de.source_id = s.id AND de.endpoint_type = 'feed'
                AND de.last_error IS NOT NULL
-             ORDER BY de.last_checked_at DESC NULLS LAST LIMIT 1)   AS feed_last_error
+             ORDER BY de.last_checked_at DESC NULLS LAST
+             LIMIT 1) AS feed_last_error
         FROM sources s
         LEFT JOIN articles a ON a.source_id = s.id
         GROUP BY s.id, s.name, s.domain, s.base_url, s.priority
@@ -262,7 +326,12 @@ def list_sources():
     result = []
     for row in rows:
         item = dict(row)
-        for dt_field in ("latest_article_at", "last_seen_at", "feed_last_checked_at", "feed_last_success_at"):
+        for dt_field in (
+            "latest_article_at",
+            "last_seen_at",
+            "feed_last_checked_at",
+            "feed_last_success_at",
+        ):
             if item.get(dt_field):
                 item[dt_field] = item[dt_field].isoformat()
         result.append(item)
@@ -274,16 +343,33 @@ def list_articles(
     q: Optional[str] = Query(None, description="Keyword search"),
     status: Optional[str] = Query(None, description="Filter by status"),
     source_id: Optional[int] = Query(None, description="Filter by source ID"),
-    date_from: Optional[date] = Query(None, description="Published on or after (YYYY-MM-DD)"),
-    date_to: Optional[date] = Query(None, description="Published on or before (YYYY-MM-DD)"),
-    country: Optional[str] = Query(None, description="Filter by country in categories_json"),
-    sector: Optional[str] = Query(None, description="Filter by sector in categories_json"),
-    group: Optional[str] = Query(None, description="Filter by threat group in categories_json"),
-    sort: Optional[str] = Query(None, description="Sort order: 'recent' = first_seen_at DESC, 'pubdate' = published_at DESC, default = relevance"),
+    date_from: Optional[date] = Query(
+        None, description="Published on or after (YYYY-MM-DD)"
+    ),
+    date_to: Optional[date] = Query(
+        None, description="Published on or before (YYYY-MM-DD)"
+    ),
+    country: Optional[str] = Query(
+        None, description="Filter by country in categories_json"
+    ),
+    sector: Optional[str] = Query(
+        None, description="Filter by sector in categories_json"
+    ),
+    group: Optional[str] = Query(
+        None, description="Filter by threat group in categories_json"
+    ),
+    sort: Optional[str] = Query(
+        None,
+        description=(
+            "Sort order: 'recent' = first_seen_at DESC,"
+            " 'pubdate' = published_at DESC, default = relevance"
+        ),
+    ),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
 ):
-    """Return paginated articles, optionally filtered by keyword, source, and date range."""
+    """Return paginated articles, optionally filtered by keyword,
+    source, and date range."""
     offset = (page - 1) * page_size
 
     conditions = []
@@ -308,7 +394,8 @@ def list_articles(
     if q and q.strip():
         kw = f"%{q.strip()}%"
         conditions.append(
-            "(a.title ILIKE %s OR a.summary ILIKE %s OR a.article_text ILIKE %s)"
+            "(a.title ILIKE %s OR a.summary ILIKE %s"
+            " OR a.article_text ILIKE %s)"
         )
         params.extend([kw, kw, kw])
 
@@ -319,15 +406,11 @@ def list_articles(
         params.append(json.dumps([country.strip()]))
 
     if sector and sector.strip():
-        conditions.append(
-            "a.categories_json::jsonb -> 'sectors' @> %s::jsonb"
-        )
+        conditions.append("a.categories_json::jsonb -> 'sectors' @> %s::jsonb")
         params.append(json.dumps([sector.strip()]))
 
     if group and group.strip():
-        conditions.append(
-            "a.categories_json::jsonb -> 'groups' @> %s::jsonb"
-        )
+        conditions.append("a.categories_json::jsonb -> 'groups' @> %s::jsonb")
         params.append(json.dumps([group.strip()]))
 
     where_clause = ("WHERE " + " AND ".join(conditions)) if conditions else ""
@@ -340,17 +423,25 @@ def list_articles(
 
     _relevance_order = (
         "("
-        "COALESCE(jsonb_array_length(a.categories_json::jsonb -> 'countries'), 0) +"
-        "COALESCE(jsonb_array_length(a.categories_json::jsonb -> 'sectors'),   0) +"
-        "COALESCE(jsonb_array_length(a.categories_json::jsonb -> 'groups'),    0) +"
-        "COALESCE(jsonb_array_length(a.indicators_json::jsonb -> 'cves'),      0) +"
-        "COALESCE(jsonb_array_length(a.indicators_json::jsonb -> 'ips'),       0) +"
-        "COALESCE(jsonb_array_length(a.indicators_json::jsonb -> 'hashes'),    0)"
-        ") DESC, COALESCE(a.published_at, a.first_seen_at) DESC NULLS LAST, a.id DESC"
+        "COALESCE(jsonb_array_length("
+        "a.categories_json::jsonb -> 'countries'), 0) +"
+        "COALESCE(jsonb_array_length("
+        "a.categories_json::jsonb -> 'sectors'), 0) +"
+        "COALESCE(jsonb_array_length("
+        "a.categories_json::jsonb -> 'groups'), 0) +"
+        "COALESCE(jsonb_array_length("
+        "a.indicators_json::jsonb -> 'cves'), 0) +"
+        "COALESCE(jsonb_array_length("
+        "a.indicators_json::jsonb -> 'ips'), 0) +"
+        "COALESCE(jsonb_array_length("
+        "a.indicators_json::jsonb -> 'hashes'), 0)"
+        ") DESC, COALESCE(a.published_at, a.first_seen_at) DESC"
+        " NULLS LAST, a.id DESC"
     )
     _order_by = {
-        "recent":  "a.first_seen_at DESC NULLS LAST, a.id DESC",
-        "pubdate": "COALESCE(a.published_at, a.first_seen_at) DESC NULLS LAST, a.id DESC",
+        "recent": "a.first_seen_at DESC NULLS LAST, a.id DESC",
+        "pubdate": "COALESCE(a.published_at, a.first_seen_at) DESC"
+        " NULLS LAST, a.id DESC",
     }.get(sort or "", _relevance_order)
 
     data_sql = f"""
@@ -391,10 +482,18 @@ def list_articles(
     articles = []
     for row in rows:
         item = dict(row)
-        for json_field, default in (("indicators_json", {}), ("categories_json", {"countries": [], "sectors": [], "groups": []})):
+        for json_field, default in (
+            ("indicators_json", {}),
+            (
+                "categories_json",
+                {"countries": [], "sectors": [], "groups": []},
+            ),
+        ):
             if item.get(json_field):
                 try:
-                    item[json_field.replace("_json", "")] = json.loads(item[json_field])
+                    item[json_field.replace("_json", "")] = json.loads(
+                        item[json_field]
+                    )
                 except (json.JSONDecodeError, TypeError):
                     item[json_field.replace("_json", "")] = default
             else:
@@ -457,21 +556,38 @@ def get_article(article_id: int):
         except Exception:
             pass
 
-    # Track whether categories have been processed (non-null in DB) before clearing the raw field
+    # Track whether categories have been processed (non-null in DB)
+    # before clearing the raw field
     article["categories_processed"] = bool(article.get("categories_json"))
 
-    for json_field in ("indicators_json", "discovered_via_json", "discovery_sources_json", "categories_json", "outbound_links_json"):
+    for json_field in (
+        "indicators_json",
+        "discovered_via_json",
+        "discovery_sources_json",
+        "categories_json",
+        "outbound_links_json",
+    ):
         if article.get(json_field):
             try:
-                article[json_field.replace("_json", "")] = json.loads(article[json_field])
+                article[json_field.replace("_json", "")] = json.loads(
+                    article[json_field]
+                )
             except (json.JSONDecodeError, TypeError):
-                article[json_field.replace("_json", "")] = {} if json_field != "outbound_links_json" else []
+                article[json_field.replace("_json", "")] = (
+                    {} if json_field != "outbound_links_json" else []
+                )
         else:
-            article[json_field.replace("_json", "")] = {} if json_field != "outbound_links_json" else []
+            article[json_field.replace("_json", "")] = (
+                {} if json_field != "outbound_links_json" else []
+            )
         article.pop(json_field, None)
 
     categories = article.get("categories") or {}
-    if categories and (categories.get("countries") or categories.get("sectors") or categories.get("groups")):
+    if categories and (
+        categories.get("countries")
+        or categories.get("sectors")
+        or categories.get("groups")
+    ):
         article["category_snippets"] = extract_category_snippets(
             title=article.get("title"),
             summary=article.get("summary"),
@@ -479,11 +595,18 @@ def get_article(article_id: int):
             categories=categories,
         )
     else:
-        article["category_snippets"] = {"countries": {}, "sectors": {}, "groups": {}}
+        article["category_snippets"] = {
+            "countries": {},
+            "sectors": {},
+            "groups": {},
+        }
 
     for dt_field in (
-        "published_at", "source_lastmod_at", "first_seen_at",
-        "last_seen_at", "fetched_at",
+        "published_at",
+        "source_lastmod_at",
+        "first_seen_at",
+        "last_seen_at",
+        "fetched_at",
     ):
         if article.get(dt_field):
             article[dt_field] = article[dt_field].isoformat()
@@ -512,7 +635,8 @@ def add_source(body: AddSourceRequest):
         VALUES (%s, %s, %s)
         ON CONFLICT (domain) DO UPDATE SET
             name = COALESCE(NULLIF(EXCLUDED.name, ''), sources.name),
-            base_url = COALESCE(NULLIF(EXCLUDED.base_url, ''), sources.base_url),
+            base_url =
+                COALESCE(NULLIF(EXCLUDED.base_url, ''), sources.base_url),
             updated_at = NOW()
         RETURNING *, (xmax <> 0) AS already_existed
     """
@@ -520,7 +644,8 @@ def add_source(body: AddSourceRequest):
         INSERT INTO discovery_endpoints (source_id, endpoint_type, url)
         VALUES (%s, %s, %s)
         ON CONFLICT (endpoint_type, url) DO UPDATE SET
-            source_id = COALESCE(EXCLUDED.source_id, discovery_endpoints.source_id),
+            source_id =
+                COALESCE(EXCLUDED.source_id, discovery_endpoints.source_id),
             updated_at = NOW()
         RETURNING id, (xmax <> 0) AS already_existed
     """
@@ -540,11 +665,27 @@ def add_source(body: AddSourceRequest):
         raise HTTPException(status_code=500, detail="Database error")
 
     if source_existed and endpoint_existed:
-        logger.info("Add source: already registered — domain=%s url=%s id=%s", domain, url, source["id"])
+        logger.info(
+            "Add source: already registered — domain=%s url=%s id=%s",
+            domain,
+            url,
+            source["id"],
+        )
     elif source_existed:
-        logger.info("Add source: new endpoint on existing source — domain=%s url=%s id=%s", domain, url, source["id"])
+        logger.info(
+            "Add source: new endpoint on existing source"
+            " — domain=%s url=%s id=%s",
+            domain,
+            url,
+            source["id"],
+        )
     else:
-        logger.info("Add source: new source registered — domain=%s url=%s id=%s", domain, url, source["id"])
+        logger.info(
+            "Add source: new source registered — domain=%s url=%s id=%s",
+            domain,
+            url,
+            source["id"],
+        )
 
     for dt_field in ("created_at", "updated_at", "last_sitemap_discovery_at"):
         if source.get(dt_field):
@@ -552,7 +693,11 @@ def add_source(body: AddSourceRequest):
 
     _persist_source_to_file(url)
 
-    return {"source": source, "registered_as": "feed", "already_existed": source_existed}
+    return {
+        "source": source,
+        "registered_as": "feed",
+        "already_existed": source_existed,
+    }
 
 
 def _persist_source_to_file(url: str) -> None:
@@ -560,7 +705,11 @@ def _persist_source_to_file(url: str) -> None:
         feed_file = config.FEED_FILE
         existing = set()
         if feed_file.exists():
-            existing = {line.strip() for line in feed_file.read_text(encoding="utf-8").splitlines() if line.strip()}
+            existing = {
+                line.strip()
+                for line in feed_file.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            }
         if url not in existing:
             raw = feed_file.read_bytes() if feed_file.exists() else b""
             prefix = b"\n" if raw and not raw.endswith(b"\n") else b""
@@ -572,7 +721,8 @@ def _persist_source_to_file(url: str) -> None:
 
 @app.get("/api/sources/discovered")
 def list_discovered_domains(limit: int = Query(100, ge=1, le=500)):
-    """Return external domains cited in enriched articles that are not yet tracked sources."""
+    """Return external domains cited in enriched articles that are
+    not yet tracked sources."""
     try:
         with _get_conn() as conn:
             rows = get_cited_domains(conn, limit=limit)
@@ -586,8 +736,12 @@ def list_discovered_domains(limit: int = Query(100, ge=1, le=500)):
 def remove_source(source_id: int):
     """Remove a source and its discovery endpoints. Articles are kept."""
     check_sql = "SELECT id, name FROM sources WHERE id = %s"
-    null_articles_sql = "UPDATE articles SET source_id = NULL WHERE source_id = %s"
-    delete_endpoints_sql = "DELETE FROM discovery_endpoints WHERE source_id = %s"
+    null_articles_sql = (
+        "UPDATE articles SET source_id = NULL WHERE source_id = %s"
+    )
+    delete_endpoints_sql = (
+        "DELETE FROM discovery_endpoints WHERE source_id = %s"
+    )
     delete_source_sql = "DELETE FROM sources WHERE id = %s"
 
     try:
@@ -596,7 +750,9 @@ def remove_source(source_id: int):
                 cur.execute(check_sql, (source_id,))
                 row = cur.fetchone()
                 if not row:
-                    raise HTTPException(status_code=404, detail="Source not found")
+                    raise HTTPException(
+                        status_code=404, detail="Source not found"
+                    )
                 cur.execute(null_articles_sql, (source_id,))
                 cur.execute(delete_endpoints_sql, (source_id,))
                 cur.execute(delete_source_sql, (source_id,))
@@ -611,19 +767,27 @@ def remove_source(source_id: int):
 
 
 @app.patch("/api/sources/{source_id}/priority")
-def update_source_priority(source_id: int, priority: int = Query(..., ge=1, le=10)):
+def update_source_priority(
+    source_id: int, priority: int = Query(..., ge=1, le=10)
+):
     """Set scan priority for a source (1 = highest, 10 = lowest)."""
     try:
         with _get_conn() as conn:
             with conn.cursor() as cur:
-                cur.execute("SELECT id FROM sources WHERE id = %s", (source_id,))
+                cur.execute(
+                    "SELECT id FROM sources WHERE id = %s", (source_id,)
+                )
                 if not cur.fetchone():
-                    raise HTTPException(status_code=404, detail="Source not found")
+                    raise HTTPException(
+                        status_code=404, detail="Source not found"
+                    )
             set_source_priority(conn, source_id, priority)
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("DB error setting priority for source %d: %s", source_id, exc)
+        logger.error(
+            "DB error setting priority for source %d: %s", source_id, exc
+        )
         raise HTTPException(status_code=500, detail="Database error")
     return {"source_id": source_id, "priority": priority}
 
@@ -634,7 +798,10 @@ def delete_article(article_id: int):
     try:
         with _get_conn() as conn:
             with conn.cursor() as cur:
-                cur.execute("DELETE FROM articles WHERE id = %s RETURNING id", (article_id,))
+                cur.execute(
+                    "DELETE FROM articles WHERE id = %s RETURNING id",
+                    (article_id,),
+                )
                 row = cur.fetchone()
             conn.commit()
     except Exception as exc:
@@ -647,12 +814,18 @@ def delete_article(article_id: int):
 
 _PURGEABLE_STATUSES = frozenset({"filtered", "error", "outdated"})
 
+
 @app.post("/api/articles/purge-discards")
 def purge_discards_endpoint(status: Optional[str] = Query(None)):
-    """Delete articles with status filtered, error, or outdated. Pass ?status= to limit to one."""
+    """Delete filtered/error/outdated articles (?status= limits to
+    one)."""
     if status is not None:
         if status not in _PURGEABLE_STATUSES:
-            raise HTTPException(status_code=400, detail=f"status must be one of: {', '.join(sorted(_PURGEABLE_STATUSES))}")
+            raise HTTPException(
+                status_code=400,
+                detail="status must be one of: "
+                f"{', '.join(sorted(_PURGEABLE_STATUSES))}",
+            )
         statuses = (status,)
     else:
         statuses = tuple(_PURGEABLE_STATUSES)
@@ -674,18 +847,34 @@ class CategoriesBody(BaseModel):
 @app.patch("/api/articles/{article_id}/categories")
 def patch_article_categories(article_id: int, body: CategoriesBody):
     import json
-    cats = {"countries": body.countries, "sectors": body.sectors, "groups": body.groups}
+
+    cats = {
+        "countries": body.countries,
+        "sectors": body.sectors,
+        "groups": body.groups,
+    }
     try:
         with _get_conn() as conn:
             with conn.cursor() as cur:
-                cur.execute("SELECT id FROM articles WHERE id = %s", (article_id,))
+                cur.execute(
+                    "SELECT id FROM articles WHERE id = %s", (article_id,)
+                )
                 if cur.fetchone() is None:
-                    raise HTTPException(status_code=404, detail="Article not found")
-            mark_article_categorized(conn, article_id=article_id, categories_json=json.dumps(cats), reviewed=True)
+                    raise HTTPException(
+                        status_code=404, detail="Article not found"
+                    )
+            mark_article_categorized(
+                conn,
+                article_id=article_id,
+                categories_json=json.dumps(cats),
+                reviewed=True,
+            )
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("DB error patching categories for article %s: %s", article_id, exc)
+        logger.error(
+            "DB error patching categories for article %s: %s", article_id, exc
+        )
         raise HTTPException(status_code=500, detail="Database error")
     return {"ok": True, "article_id": article_id, "categories": cats}
 
@@ -698,20 +887,25 @@ def get_country_timeline(
 ):
     import json as _json
     from collections import Counter
+
     selected = [c.strip() for c in countries.split(",") if c.strip()]
     if not selected:
         return {"countries": [], "days": [], "series": {}}
 
     with _get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("""
+            cur.execute(
+                """
                 SELECT DATE(COALESCE(published_at, first_seen_at)) AS day,
                        categories_json
                 FROM articles
                 WHERE categories_json IS NOT NULL AND categories_json <> 'null'
-                  AND COALESCE(published_at, first_seen_at) >= NOW() - INTERVAL '%s days'
+                  AND COALESCE(published_at, first_seen_at)
+                      >= NOW() - INTERVAL '%s days'
                 ORDER BY day
-            """ % int(days))
+            """
+                % int(days)
+            )
             rows = cur.fetchall()
 
     day_set = set()
@@ -723,7 +917,7 @@ def get_country_timeline(
         except Exception:
             continue
         row_countries = cats.get("countries") or []
-        row_sectors   = cats.get("sectors")   or []
+        row_sectors = cats.get("sectors") or []
         if sector and sector not in row_sectors:
             continue
         day = str(row["day"])
@@ -736,7 +930,9 @@ def get_country_timeline(
     return {
         "countries": selected,
         "days": all_days,
-        "series": {c: [series[c].get(d, 0) for d in all_days] for c in selected},
+        "series": {
+            c: [series[c].get(d, 0) for d in all_days] for c in selected
+        },
     }
 
 
@@ -745,29 +941,33 @@ def get_dashboard():
     """Aggregated data for the dashboard charts."""
     with _get_conn() as conn:
         with conn.cursor() as cur:
-
-            # 1. Volume over time — articles per day (last 90 days, enriched only)
+            # 1. Volume over time — articles per day
+            #    (last 90 days, enriched only)
             cur.execute("""
-                SELECT DATE(COALESCE(published_at, first_seen_at)) AS day, COUNT(*) AS cnt
+                SELECT DATE(COALESCE(published_at, first_seen_at))
+                       AS day, COUNT(*) AS cnt
                 FROM articles
                 WHERE status = 'enriched'
-                  AND COALESCE(published_at, first_seen_at) >= NOW() - INTERVAL '90 days'
+                  AND COALESCE(published_at, first_seen_at)
+                      >= NOW() - INTERVAL '90 days'
                 GROUP BY day ORDER BY day
             """)
-            volume = [{"day": str(r["day"]), "cnt": r["cnt"]} for r in cur.fetchall()]
+            volume = [
+                {"day": str(r["day"]), "cnt": r["cnt"]} for r in cur.fetchall()
+            ]
 
             # 2. Top countries
             cur.execute("""
                 SELECT categories_json FROM articles
                 WHERE categories_json IS NOT NULL AND categories_json <> 'null'
             """)
-            from collections import Counter
             import json as _json
+            from collections import Counter
+
             country_cnt: Counter = Counter()
-            sector_cnt:  Counter = Counter()
-            group_cnt:   Counter = Counter()
-            cooccur: dict = {}   # sector -> country -> count
-            apt_timeline: dict = {}  # group -> list of days
+            sector_cnt: Counter = Counter()
+            group_cnt: Counter = Counter()
+            cooccur: dict = {}  # sector -> country -> count
 
             for row in cur.fetchall():
                 try:
@@ -775,8 +975,8 @@ def get_dashboard():
                 except Exception:
                     continue
                 countries = cats.get("countries") or []
-                sectors   = cats.get("sectors")   or []
-                groups    = cats.get("groups")     or []
+                sectors = cats.get("sectors") or []
+                groups = cats.get("groups") or []
                 country_cnt.update(countries)
                 sector_cnt.update(sectors)
                 group_cnt.update(groups)
@@ -788,7 +988,8 @@ def get_dashboard():
             cur.execute("""
                 SELECT s.name, s.domain,
                     COUNT(*) FILTER (WHERE a.status='enriched')   AS enriched,
-                    COUNT(*) FILTER (WHERE a.status='discovered') AS discovered,
+                    COUNT(*) FILTER (WHERE a.status='discovered')
+                        AS discovered,
                     COUNT(*) FILTER (WHERE a.status='error')      AS error
                 FROM sources s
                 LEFT JOIN articles a ON a.source_id = s.id
@@ -800,7 +1001,8 @@ def get_dashboard():
             for s in sources:
                 s["label"] = s["name"] or s["domain"]
 
-            # 4. APT timeline — articles per day per group (last 90 days, top 10 groups)
+            # 4. APT timeline — articles per day per group
+            #    (last 90 days, top 10 groups)
             top_groups = [g for g, _ in group_cnt.most_common(10)]
             apt_timeline_rows: list = []
             if top_groups:
@@ -808,8 +1010,10 @@ def get_dashboard():
                     SELECT DATE(COALESCE(published_at, first_seen_at)) AS day,
                            categories_json
                     FROM articles
-                    WHERE categories_json IS NOT NULL AND categories_json <> 'null'
-                      AND COALESCE(published_at, first_seen_at) >= NOW() - INTERVAL '90 days'
+                    WHERE categories_json IS NOT NULL
+                      AND categories_json <> 'null'
+                      AND COALESCE(published_at, first_seen_at)
+                          >= NOW() - INTERVAL '90 days'
                     ORDER BY day
                 """)
                 apt_day_cnt: dict = {}  # group -> day -> count
@@ -819,7 +1023,7 @@ def get_dashboard():
                     except Exception:
                         continue
                     day = str(row["day"])
-                    for g in (cats.get("groups") or []):
+                    for g in cats.get("groups") or []:
                         if g in top_groups:
                             apt_day_cnt.setdefault(g, Counter())[day] += 1
                 apt_timeline_rows = [
@@ -834,33 +1038,46 @@ def get_dashboard():
     }
 
     return {
-        "volume":       volume,
-        "top_countries": [{"name": k, "count": v} for k, v in country_cnt.most_common(20)],
-        "top_sectors":   [{"name": k, "count": v} for k, v in sector_cnt.most_common(10)],
-        "top_groups":    [{"name": k, "count": v} for k, v in group_cnt.most_common(20)],
-        "sources":       sources,
-        "cooccurrence":  cooccur_out,
-        "apt_timeline":  apt_timeline_rows,
+        "volume": volume,
+        "top_countries": [
+            {"name": k, "count": v} for k, v in country_cnt.most_common(20)
+        ],
+        "top_sectors": [
+            {"name": k, "count": v} for k, v in sector_cnt.most_common(10)
+        ],
+        "top_groups": [
+            {"name": k, "count": v} for k, v in group_cnt.most_common(20)
+        ],
+        "sources": sources,
+        "cooccurrence": cooccur_out,
+        "apt_timeline": apt_timeline_rows,
     }
 
 
 @app.get("/api/taxonomy")
 def get_taxonomy():
     """Return the live category taxonomy used by the UI editor."""
-    from ..analysis.categories import APT_GROUPS, COUNTRY_TERMS, SECTOR_KEYWORDS
+    from ..analysis.categories import (
+        APT_GROUPS,
+        COUNTRY_TERMS,
+        SECTOR_KEYWORDS,
+    )
+
     return {
-        "groups":    sorted(APT_GROUPS.keys()),
+        "groups": sorted(APT_GROUPS.keys()),
         "countries": sorted(COUNTRY_TERMS.keys()),
-        "sectors":   sorted(SECTOR_KEYWORDS.keys()),
+        "sectors": sorted(SECTOR_KEYWORDS.keys()),
     }
 
 
 @app.post("/api/db/init")
 def db_init():
-    """Create all database tables (idempotent — safe to run on an existing DB)."""
+    """Create all database tables (idempotent — safe to run on an
+    existing DB)."""
     try:
         with _get_conn() as conn:
             from ..db import init_db
+
             init_db(conn)
     except Exception as exc:
         logger.error("DB init error: %s", exc)
@@ -882,7 +1099,15 @@ def get_stats():
             COUNT(*) FILTER (WHERE categories_json iS NOT NULL) AS labeled
         FROM articles
     """
-    _empty = {"total": 0, "enriched": 0, "discovered": 0, "error": 0, "filtered": 0, "outdated": 0, "labeled": 0}
+    _empty = {
+        "total": 0,
+        "enriched": 0,
+        "discovered": 0,
+        "error": 0,
+        "filtered": 0,
+        "outdated": 0,
+        "labeled": 0,
+    }
     try:
         with _get_conn() as conn:
             with conn.cursor() as cur:
@@ -898,6 +1123,7 @@ def get_stats():
 
 
 # ── SPA catch-all (must be LAST so API routes match first) ──────────────────
+
 
 @app.get("/", include_in_schema=False)
 def index():

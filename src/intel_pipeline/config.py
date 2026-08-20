@@ -4,11 +4,16 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 FEED_FILE = Path(
-    os.getenv("INTEL_FEED_FILE", str(BASE_DIR / "Resources" / "working_sources.txt"))
+    os.getenv(
+        "INTEL_FEED_FILE", str(BASE_DIR / "Resources" / "working_sources.txt")
+    )
 )
 
 SITEMAP_SOURCE_FILE = Path(
-    os.getenv("INTEL_SITEMAP_SOURCE_FILE", str(BASE_DIR / "Resources" / "urls_without_rss.txt"))
+    os.getenv(
+        "INTEL_SITEMAP_SOURCE_FILE",
+        str(BASE_DIR / "Resources" / "urls_without_rss.txt"),
+    )
 )
 
 DB_HOST = os.getenv("INTEL_DB_HOST", "127.0.0.1")
@@ -24,38 +29,91 @@ DATABASE_DSN = os.getenv(
         f"port={DB_PORT} "
         f"dbname={DB_NAME} "
         f"user={DB_USER} "
-        f"password={DB_PASSWORD}"
+        f"password={DB_PASSWORD} "
+        f"sslmode=disable"
     ),
 )
 
 REQUEST_TIMEOUT = int(os.getenv("INTEL_REQUEST_TIMEOUT", "20"))
 IMPERSONATE = os.getenv("INTEL_IMPERSONATE", "chrome")
-MIN_SECONDS_BETWEEN_REQUESTS_PER_DOMAIN = float(os.getenv("MIN_SECONDS_BETWEEN_REQUESTS_PER_DOMAIN", "1.0"))
+MIN_SECONDS_BETWEEN_REQUESTS_PER_DOMAIN = float(
+    os.getenv("MIN_SECONDS_BETWEEN_REQUESTS_PER_DOMAIN", "1.0")
+)
+
+
+def _parse_rate_limit_overrides(raw: str) -> dict[str, float]:
+    """Parse "domain=seconds" pairs separated by commas into a dict."""
+    overrides: dict[str, float] = {}
+    for pair in raw.split(","):
+        domain, sep, seconds = pair.strip().partition("=")
+        if not sep:
+            continue
+        try:
+            overrides[domain.strip().lower()] = float(seconds)
+        except ValueError:
+            continue
+    return overrides
+
+
+# Per-domain spacing overrides for the rate limiter, as "domain=seconds"
+# pairs separated by commas. BleepingComputer serves HTTP 429 at the
+# default 1s spacing, so it gets extra room.
+RATE_LIMIT_OVERRIDES = _parse_rate_limit_overrides(
+    os.getenv("INTEL_RATE_LIMIT_OVERRIDES", "www.bleepingcomputer.com=10")
+)
+
+# Headless-browser fallback (Patchright) for articles the plain HTTP
+# client cannot fetch: WAF 403s, challenge pages served with HTTP 200,
+# and client-side-rendered pages that extract to (near-)empty text.
+# Set INTEL_BROWSER_ENGINE=camoufox to escalate to the hardened Firefox
+# build (requires the optional "camoufox" package).
+BROWSER_FALLBACK_ENABLED = os.getenv("INTEL_BROWSER_FALLBACK", "1") != "0"
+BROWSER_ENGINE = os.getenv("INTEL_BROWSER_ENGINE", "chromium")
+BROWSER_TIMEOUT = int(os.getenv("INTEL_BROWSER_TIMEOUT", "45"))
+BROWSER_CHALLENGE_WAIT_SECONDS = float(
+    os.getenv("INTEL_BROWSER_CHALLENGE_WAIT", "4.0")
+)
+BROWSER_CHALLENGE_RETRIES = int(
+    os.getenv("INTEL_BROWSER_CHALLENGE_RETRIES", "3")
+)
+
 FEED_FETCH_INTERVAL_SECONDS = 1800
 SITEMAP_FETCH_INTERVAL_SECONDS = 21600
 SITEMAP_DISCOVERY_INTERVAL_SECONDS = 86400
 
 # 0 = no limit
-MAX_SITEMAP_URLS_PER_SOURCE = int(os.getenv("INTEL_MAX_SITEMAP_URLS_PER_SOURCE", "0"))
-MAX_PLAINTEXT_URLS_PER_SITEMAP = int(os.getenv("INTEL_MAX_PLAINTEXT_URLS_PER_SITEMAP", "0"))
+MAX_SITEMAP_URLS_PER_SOURCE = int(
+    os.getenv("INTEL_MAX_SITEMAP_URLS_PER_SOURCE", "0")
+)
+MAX_PLAINTEXT_URLS_PER_SITEMAP = int(
+    os.getenv("INTEL_MAX_PLAINTEXT_URLS_PER_SITEMAP", "0")
+)
 
 # 0 = process all pending
 ENRICH_LIMIT_PER_RUN = int(os.getenv("INTEL_ENRICH_LIMIT_PER_RUN", "0"))
-CATEGORIZE_LIMIT_PER_RUN = int(os.getenv("INTEL_CATEGORIZE_LIMIT_PER_RUN", "0"))
+CATEGORIZE_LIMIT_PER_RUN = int(
+    os.getenv("INTEL_CATEGORIZE_LIMIT_PER_RUN", "0")
+)
 
 MIN_ARTICLE_LENGTH = int(os.getenv("INTEL_MIN_ARTICLE_LENGTH", "200"))
 
 LOG_LEVEL = os.getenv("INTEL_LOG_LEVEL", "INFO")
 
 MITRE_BUNDLE_PATH = Path(
-    os.getenv("INTEL_MITRE_BUNDLE_PATH", str(BASE_DIR / "data" / "enterprise-attack.json"))
+    os.getenv(
+        "INTEL_MITRE_BUNDLE_PATH",
+        str(BASE_DIR / "data" / "enterprise-attack.json"),
+    )
 )
 MITRE_BUNDLE_URL = os.getenv(
     "INTEL_MITRE_BUNDLE_URL",
     "https://raw.githubusercontent.com/mitre/cti/master/enterprise-attack/enterprise-attack.json",
 )
-# Re-download bundle if older than this many days (0 = never refresh automatically)
-MITRE_BUNDLE_MAX_AGE_DAYS = int(os.getenv("INTEL_MITRE_BUNDLE_MAX_AGE_DAYS", "30"))
+# Re-download bundle if older than this many days
+# (0 = never refresh automatically)
+MITRE_BUNDLE_MAX_AGE_DAYS = int(
+    os.getenv("INTEL_MITRE_BUNDLE_MAX_AGE_DAYS", "30")
+)
 
-OPENCTI_URL=os.getenv("OPENCTI_URL")
-OPENCTI_TOKEN=os.getenv("OPENCTI_TOKEN")
+OPENCTI_URL = os.getenv("OPENCTI_URL")
+OPENCTI_TOKEN = os.getenv("OPENCTI_TOKEN")

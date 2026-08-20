@@ -1,75 +1,76 @@
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
-
-GLOBAL_BLOCKED_PATHS: frozenset[str] = frozenset({
-    "/",
-    "/about",
-    "/about/",
-    "/contact",
-    "/contact/",
-    "/contacts",
-    "/contacts/",
-    "/pricing",
-    "/pricing/",
-    "/careers",
-    "/careers/",
-    "/jobs",
-    "/jobs/",
-    "/privacy",
-    "/privacy/",
-    "/terms",
-    "/terms/",
-    "/terms-of-use",
-    "/terms-of-use/",
-    "/terms-of-service",
-    "/terms-of-service/",
-    "/advertise",
-    "/advertise/",
-    "/login",
-    "/login/",
-    "/signup",
-    "/signup/",
-    "/register",
-    "/register/",
-    "/newsletter",
-    "/newsletter/",
-    "/partners",
-    "/partners/",
-    "/legal",
-    "/legal/",
-    "/cookie-policy",
-    "/cookie-policy/",
-    "/subscribe",
-    "/subscribe/",
-    "/unsubscribe",
-    "/unsubscribe/",
-    "/rss",
-    "/rss/",
-    "/feed",
-    "/feed/",
-    "/sitemap",
-    "/sitemap/",
-    "/sitemap.xml",
-    "/tag",
-    "/tag/",
-    "/tags",
-    "/tags/",
-    "/author",
-    "/author/",
-    "/authors",
-    "/authors/",
-    "/archive",
-    "/archive/",
-    "/search",
-    "/search/",
-    "/category",
-    "/category/",
-    "/categories",
-    "/categories/",
-    "/page",
-    "/page/",
-})
+GLOBAL_BLOCKED_PATHS: frozenset[str] = frozenset(
+    {
+        "/",
+        "/about",
+        "/about/",
+        "/contact",
+        "/contact/",
+        "/contacts",
+        "/contacts/",
+        "/pricing",
+        "/pricing/",
+        "/careers",
+        "/careers/",
+        "/jobs",
+        "/jobs/",
+        "/privacy",
+        "/privacy/",
+        "/terms",
+        "/terms/",
+        "/terms-of-use",
+        "/terms-of-use/",
+        "/terms-of-service",
+        "/terms-of-service/",
+        "/advertise",
+        "/advertise/",
+        "/login",
+        "/login/",
+        "/signup",
+        "/signup/",
+        "/register",
+        "/register/",
+        "/newsletter",
+        "/newsletter/",
+        "/partners",
+        "/partners/",
+        "/legal",
+        "/legal/",
+        "/cookie-policy",
+        "/cookie-policy/",
+        "/subscribe",
+        "/subscribe/",
+        "/unsubscribe",
+        "/unsubscribe/",
+        "/rss",
+        "/rss/",
+        "/feed",
+        "/feed/",
+        "/sitemap",
+        "/sitemap/",
+        "/sitemap.xml",
+        "/tag",
+        "/tag/",
+        "/tags",
+        "/tags/",
+        "/author",
+        "/author/",
+        "/authors",
+        "/authors/",
+        "/archive",
+        "/archive/",
+        "/search",
+        "/search/",
+        "/category",
+        "/category/",
+        "/categories",
+        "/categories/",
+        "/page",
+        "/page/",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -114,9 +115,7 @@ SOURCE_RULES: dict[str, SourceRule] = {
     ),
     # CyberWire — newsletters require auth and return 403; only fetch articles
     "thecyberwire.com": SourceRule(
-        blocked_article_path_prefixes=(
-            "/newsletters/",
-        ),
+        blocked_article_path_prefixes=("/newsletters/",),
     ),
     # CyberScoop — block people index, sponsored/special hubs, and show pages
     "cyberscoop.com": SourceRule(
@@ -177,7 +176,8 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/subscribe",
         ),
     ),
-    # BleepingComputer — block product/deal noise; keep security news sections only
+    # BleepingComputer — block product/deal noise; keep security news
+    # sections only
     "bleepingcomputer.com": SourceRule(
         blocked_article_path_prefixes=(
             "/startups/",
@@ -247,12 +247,23 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/videos/",
         ),
         required_text_keywords=(
-            "cyber", "hack", "security", "malware", "breach", "vulnerability",
-            "espionage", "ransomware", "data leak", "phishing", "surveillance",
+            "cyber",
+            "hack",
+            "security",
+            "malware",
+            "breach",
+            "vulnerability",
+            "espionage",
+            "ransomware",
+            "data leak",
+            "phishing",
+            "surveillance",
         ),
     ),
-    # Politico — all articles are /news/ paths with no cyber-specific subdirectory;
-    # rely on the cyber gate (Phase 1) for relevance; block newsletters to avoid duplication
+    # Politico — all articles are /news/ paths with no cyber-specific
+    # subdirectory;
+    # rely on the cyber gate (Phase 1) for relevance; block newsletters
+    # to avoid duplication
     "politico.com": SourceRule(
         blocked_article_path_prefixes=(
             "/newsletters/",
@@ -260,7 +271,8 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/magazine/",
         ),
     ),
-    # CISA — keep advisories, alerts, bulletins, analysis reports, directives; drop careers/events/training
+    # CISA — keep advisories, alerts, bulletins, analysis reports,
+    # directives; drop careers/events/training
     "cisa.gov": SourceRule(
         allowed_article_path_prefixes=(
             "/news-events/ics-advisories/",
@@ -275,22 +287,44 @@ SOURCE_RULES: dict[str, SourceRule] = {
     ),
     # FBI — only the cyber division is relevant
     "fbi.gov": SourceRule(
-        allowed_article_path_prefixes=(
-            "/investigate/cyber",
-        ),
+        allowed_article_path_prefixes=("/investigate/cyber",),
     ),
-    # CSIS — only analysis reports are relevant; filter to cyber/tech/geopolitical intel topics
+    # CSIS — only analysis reports are relevant; filter to
+    # cyber/tech/geopolitical intel topics
     "csis.org": SourceRule(
-        allowed_article_path_prefixes=(
-            "/analysis/",
-        ),
+        allowed_article_path_prefixes=("/analysis/",),
         required_text_keywords=(
-            "cyber", "hack", "ransomware", "malware", "espionage", "surveillance",
-            "intelligence", "disinformation", "information operation", "influence operation",
-            "critical infrastructure", "military", "defense", "missile", "nuclear",
-            "sanction", "export control", "supply chain", "semiconductor", "technology",
-            "drone", "satellite", "space", "election", "warfare", "geopolit",
-            "china", "russia", "north korea", "iran", "dprk",
+            "cyber",
+            "hack",
+            "ransomware",
+            "malware",
+            "espionage",
+            "surveillance",
+            "intelligence",
+            "disinformation",
+            "information operation",
+            "influence operation",
+            "critical infrastructure",
+            "military",
+            "defense",
+            "missile",
+            "nuclear",
+            "sanction",
+            "export control",
+            "supply chain",
+            "semiconductor",
+            "technology",
+            "drone",
+            "satellite",
+            "space",
+            "election",
+            "warfare",
+            "geopolit",
+            "china",
+            "russia",
+            "north korea",
+            "iran",
+            "dprk",
         ),
     ),
     # Securelist — block account/navigation pages and yearly index hubs
@@ -305,8 +339,10 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/all",
         ),
     ),
-    # CCDCOE Cyber Law — MediaWiki site; block navigation, glossary, and category index pages.
-    # All prefixes lowercase — article_filter_reason lowercases the path before matching.
+    # CCDCOE Cyber Law — MediaWiki site; block navigation, glossary,
+    # and category index pages.
+    # All prefixes lowercase — article_filter_reason lowercases the
+    # path before matching.
     "cyberlaw.ccdcoe.org": SourceRule(
         blocked_article_path_prefixes=(
             "/wiki/faq",
@@ -331,7 +367,8 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/special-reports/",
         ),
     ),
-    # Reuters — large general news site; only keep relevant geopolitical/cyber sections
+    # Reuters — large general news site; only keep relevant
+    # geopolitical/cyber sections
     "reuters.com": SourceRule(
         allowed_article_path_prefixes=(
             "/world/us/",
@@ -343,14 +380,16 @@ SOURCE_RULES: dict[str, SourceRule] = {
             "/world/middle-east/",
         ),
     ),
-    # Cyber Security News — block web-stories and internal template pages; articles are at root slugs
+    # Cyber Security News — block web-stories and internal template
+    # pages; articles are at root slugs
     "cybersecuritynews.com": SourceRule(
         blocked_article_path_prefixes=(
             "/web-stories/",
             "/tdb_templates/",
         ),
     ),
-    # Schneier on Security — block old archive index pages; MIN_ARTICLE_DATE handles date filtering
+    # Schneier on Security — block old archive index pages;
+    # MIN_ARTICLE_DATE handles date filtering
     "schneier.com": SourceRule(
         blocked_article_path_prefixes=(
             "/blog/archives/2005/",
@@ -374,6 +413,7 @@ SOURCE_RULES: dict[str, SourceRule] = {
         ),
     ),
 }
+
 
 def _normalize_domain(domain: str | None) -> str:
     if not domain:
@@ -402,7 +442,10 @@ def _contains_any(text: str, keywords: tuple[str, ...]) -> bool:
 
 def _is_globally_blocked(path: str) -> bool:
     # Exact match only — avoids blocking /about/threat-actors style paths
-    return path in GLOBAL_BLOCKED_PATHS or path.rstrip("/") in GLOBAL_BLOCKED_PATHS
+    return (
+        path in GLOBAL_BLOCKED_PATHS
+        or path.rstrip("/") in GLOBAL_BLOCKED_PATHS
+    )
 
 
 def article_filter_reason(
@@ -419,32 +462,28 @@ def article_filter_reason(
     rule = _get_rule(source_domain)
 
     path_slash = path if path.endswith("/") else path + "/"
-    if (
-        rule.blocked_article_path_prefixes
-        and any(path_slash.startswith(prefix) for prefix in rule.blocked_article_path_prefixes)
+    if rule.blocked_article_path_prefixes and any(
+        path_slash.startswith(prefix)
+        for prefix in rule.blocked_article_path_prefixes
     ):
         return "blocked article path"
 
-    if (
-        rule.allowed_article_path_prefixes
-        and not any(
-            path_slash.startswith(prefix) for prefix in rule.allowed_article_path_prefixes
-        )
+    if rule.allowed_article_path_prefixes and not any(
+        path_slash.startswith(prefix)
+        for prefix in rule.allowed_article_path_prefixes
     ):
         return "article path is outside allowed scope"
 
     text = f"{title or ''} {summary or ''}".strip().lower()
 
     if text:
-        if (
-            rule.blocked_text_keywords
-            and _contains_any(text, rule.blocked_text_keywords)
+        if rule.blocked_text_keywords and _contains_any(
+            text, rule.blocked_text_keywords
         ):
             return "blocked text keyword"
 
-        if (
-            rule.required_text_keywords
-            and not _contains_any(text, rule.required_text_keywords)
+        if rule.required_text_keywords and not _contains_any(
+            text, rule.required_text_keywords
         ):
             return "text does not match required keywords"
 

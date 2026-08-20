@@ -48,3 +48,6 @@ https://www.cybersecuritydive.com/feeds/news/
 https://www.ft.com/cyber-security?format=rss
 https://thehill.com/feed
 https://www.volexity.com/feed
+https://dti.domaintools.com/
+https://mallory.ai/feed/stories
+https://www.picussecurity.com/resource/rss.xml

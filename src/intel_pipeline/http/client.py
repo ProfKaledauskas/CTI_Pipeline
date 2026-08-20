@@ -8,6 +8,9 @@ from .rate_limit import DomainRateLimiter
 
 logger = logging.getLogger(__name__)
 
+PERMANENT_ERRORS = {401, 403, 404, 410}
+TRANSIENT_ERRORS = {429, 500, 502, 503, 504}
+
 
 class HttpClient:
     """Thread-safe HTTP client. Each thread gets its own curl Session."""
@@ -16,14 +19,12 @@ class HttpClient:
         self,
         timeout: int,
         impersonate: str,
-        min_seconds_between_requests_per_domain: float = 0.0,
+        rate_limiter: DomainRateLimiter | None = None,
     ) -> None:
         self.timeout = timeout
         self.impersonate = impersonate
         self._local = threading.local()
-        self.rate_limiter = DomainRateLimiter(
-            min_seconds_between_requests_per_domain
-        )
+        self.rate_limiter = rate_limiter or DomainRateLimiter(0.0)
 
     @property
     def session(self) -> requests.Session:
@@ -32,9 +33,6 @@ class HttpClient:
         return self._local.session
 
     def _get(self, url: str):
-        PERMANENT_ERRORS = {401, 403, 404, 410}
-        TRANSIENT_ERRORS = {429, 500, 502, 503, 504}
-
         max_attempts = 3
         base_delay = 1.0
 
@@ -50,10 +48,15 @@ class HttpClient:
                 )
             except Exception as exc:
                 if attempt < max_attempts - 1:
-                    delay = base_delay * (2 ** attempt)
+                    delay = base_delay * (2**attempt)
                     logger.warning(
-                        "Network error on attempt %s/%s for %s: %s — retrying in %.1fs",
-                        attempt + 1, max_attempts, url, exc, delay,
+                        "Network error on attempt %s/%s for %s: %s"
+                        " — retrying in %.1fs",
+                        attempt + 1,
+                        max_attempts,
+                        url,
+                        exc,
+                        delay,
                     )
                     time.sleep(delay)
                     continue
@@ -70,10 +73,18 @@ class HttpClient:
             if status in TRANSIENT_ERRORS:
                 if attempt < max_attempts - 1:
                     retry_after = response.headers.get("Retry-After")
-                    delay = float(retry_after) if retry_after and retry_after.isdigit() else base_delay * (2 ** attempt)
+                    delay = (
+                        float(retry_after)
+                        if retry_after and retry_after.isdigit()
+                        else base_delay * (2**attempt)
+                    )
                     logger.warning(
                         "HTTP %s on attempt %s/%s for %s — retrying in %.1fs",
-                        status, attempt + 1, max_attempts, url, delay,
+                        status,
+                        attempt + 1,
+                        max_attempts,
+                        url,
+                        delay,
                     )
                     time.sleep(delay)
                     continue

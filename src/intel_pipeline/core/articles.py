@@ -46,7 +46,9 @@ def extract_article(html: str, url: str) -> ArticleExtractionResult:
         if fallback and len(fallback.strip()) > len((text or "").strip()):
             text = fallback
     if not text or len(text.strip()) < 200:
-        fallback = trafilatura.extract(html, favor_recall=True, **common_kwargs)
+        fallback = trafilatura.extract(
+            html, favor_recall=True, **common_kwargs
+        )
         if fallback and len(fallback.strip()) > len((text or "").strip()):
             text = fallback
 

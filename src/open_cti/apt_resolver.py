@@ -6,7 +6,8 @@ logger = logging.getLogger(__name__)
 
 
 def resolve_group(client: OpenCTIApiClient, group_name: str) -> str | None:
-    """Return the OpenCTI IntrusionSet STIX ID for a group name, or None if not found."""
+    """Return the OpenCTI IntrusionSet STIX ID for a group name,
+    or None if not found."""
     try:
         results = client.intrusion_set.list(search=group_name, first=5)
         for r in results:
@@ -17,7 +18,9 @@ def resolve_group(client: OpenCTIApiClient, group_name: str) -> str | None:
     return None
 
 
-def resolve_groups(client: OpenCTIApiClient, group_names: list[str]) -> tuple[dict[str, str], list[str]]:
+def resolve_groups(
+    client: OpenCTIApiClient, group_names: list[str]
+) -> tuple[dict[str, str], list[str]]:
     """
     Resolve a list of group names.
     Returns:

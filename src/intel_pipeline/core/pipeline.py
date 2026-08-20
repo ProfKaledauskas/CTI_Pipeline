@@ -1,18 +1,49 @@
-from collections import Counter
-from datetime import datetime, timezone
+"""Continuous threat-intelligence pipeline: fetch → enrich → categorize.
+
+Concurrency model (all plain threads, no asyncio)
+-------------------------------------------------
+The pipeline runs three stages as long-lived daemon threads that share
+one Postgres connection pool and one HTTP client:
+
+1. Gather (1 thread, ``_gather_loop``): every FEED_FETCH_INTERVAL_SECONDS
+   it fetches every due feed *serially* and writes newly discovered
+   articles as ``status='discovered'``. This is the only serial stage.
+
+2. Enrich (ENRICH_WORKERS threads, ``_enrich_batch``): download each
+   article, extract text/indicators, dedupe, apply relevance gates.
+   I/O-bound (network), so threads run in parallel despite the GIL.
+
+3. Categorize (CATEGORIZE_WORKERS threads, ``_categorize_batch``): tag
+   countries/sectors/threat-groups. CPU-bound keyword matching.
+
+Stages 2 and 3 do not talk to each other directly. They pull work from
+the ``articles`` table with ``SELECT ... FOR UPDATE SKIP LOCKED`` (see
+``get_pending_articles`` / ``get_uncategorized_articles``), so Postgres
+hands each worker a disjoint batch and no two workers ever grab the same
+row. That makes the worker pools a self-balancing job queue: add threads
+(or even a second process/machine against the same DB) and throughput
+scales without any extra coordination code.
+
+Scaling knobs: INTEL_ENRICH_WORKERS, INTEL_CATEGORIZE_WORKERS, and the
+pool ``max_size`` below.
+"""
+
+import functools
 import logging
+import os
 import threading
 import time
+from collections import Counter
+from datetime import datetime, timezone
 
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
-MIN_ARTICLE_DATE = datetime(2025, 1, 1, tzinfo=timezone.utc)
-_TERMINAL_STATUSES = frozenset({"enriched", "filtered", "outdated", "error"})
-
-from .articles import extract_article
-from .feeds import parse_feed
-from ..analysis import article_filter_reason, extract_indicators, extract_outbound_links
+from ..analysis import (
+    article_filter_reason,
+    extract_indicators,
+    extract_outbound_links,
+)
 from ..analysis.categories import extract_categories
 from ..analysis.cyber_gate import is_cyber_relevant
 from ..config import (
@@ -24,62 +55,74 @@ from ..config import (
     IMPERSONATE,
     MIN_ARTICLE_LENGTH,
     MIN_SECONDS_BETWEEN_REQUESTS_PER_DOMAIN,
+    RATE_LIMIT_OVERRIDES,
     REQUEST_TIMEOUT,
 )
 from ..db import (
     find_duplicate_primary,
     get_articles_by_urls_batch,
-    get_counts,
     get_connection,
+    get_counts,
     get_pending_articles,
     get_source_by_id,
+    get_uncategorized_articles,
     init_db,
     list_endpoints_due,
     mark_article_categorized,
     mark_article_duplicate,
     mark_article_enriched,
     mark_article_error,
-    mark_article_outdated,
     mark_article_filtered,
-    get_uncategorized_articles,
+    mark_article_outdated,
     mark_endpoint_error,
     mark_endpoint_success,
     upsert_article,
     upsert_endpoint,
     upsert_source,
 )
-from ..http import HttpClient, RobotsCache
+from ..http import (
+    BrowserFetcher,
+    DomainRateLimiter,
+    HttpClient,
+    RobotsCache,
+    looks_like_challenge,
+)
 from ..utils import (
     base_url_from_url,
     domain_from_url,
-    is_probably_content_url,
     json_dump,
     json_load_list,
     load_nonempty_lines,
     normalize_url,
     sha256_text,
 )
+from .articles import extract_article
+from .feeds import parse_feed
 
 logger = logging.getLogger(__name__)
+
+MIN_ARTICLE_DATE = datetime(2025, 1, 1, tzinfo=timezone.utc)
+_TERMINAL_STATUSES = frozenset({"enriched", "filtered", "outdated", "error"})
 
 # ---------------------------------------------------------------------------
 # Worker counts — tunable via env if needed later
 # ---------------------------------------------------------------------------
-import os
 ENRICH_WORKERS = int(os.getenv("INTEL_ENRICH_WORKERS", "4"))
 CATEGORIZE_WORKERS = int(os.getenv("INTEL_CATEGORIZE_WORKERS", "2"))
 
 # ---------------------------------------------------------------------------
-# Helpers (unchanged from original)
+# Helpers
 # ---------------------------------------------------------------------------
 
+
 def _is_same_source_domain(url: str, source_domain: str | None) -> bool:
+    # Feeds occasionally list off-domain items (syndication, ads); we only
+    # ingest items whose host matches the feed's own domain or a subdomain.
     if not source_domain:
         return False
     candidate_domain = domain_from_url(url)
-    return (
-        candidate_domain == source_domain
-        or candidate_domain.endswith(f".{source_domain}")
+    return candidate_domain == source_domain or candidate_domain.endswith(
+        f".{source_domain}"
     )
 
 
@@ -89,7 +132,8 @@ def _merge_json_list(existing_json: str | None, new_value: str) -> str:
     return json_dump(sorted(values))
 
 
-# Override feed-derived source names where the feed title is generic, dynamic, or unhelpful.
+# Override feed-derived source names where the feed title is generic,
+# dynamic, or unhelpful.
 _FEED_NAME_OVERRIDES: dict[str, str] = {
     "www.crowdstrike.com": "CrowdStrike Blog",
     "crowdstrike.com": "CrowdStrike Blog",
@@ -122,13 +166,17 @@ def _ensure_source(conn, url: str, name: str | None = None) -> dict:
     domain = domain_from_url(url)
     base_url = base_url_from_url(url)
     source_name = _FEED_NAME_OVERRIDES.get(domain) or name or domain
-    return upsert_source(conn, domain=domain, base_url=base_url, name=source_name)
+    return upsert_source(
+        conn, domain=domain, base_url=base_url, name=source_name
+    )
 
 
 def _choose_feed_source_url(endpoint_url: str, parsed) -> str:
     endpoint_domain = domain_from_url(endpoint_url)
     parsed_site_url = normalize_url(parsed.site_url or "")
-    parsed_site_domain = domain_from_url(parsed_site_url) if parsed_site_url else ""
+    parsed_site_domain = (
+        domain_from_url(parsed_site_url) if parsed_site_url else ""
+    )
 
     item_domains = Counter(
         domain_from_url(item.url) for item in parsed.items if item.url
@@ -158,23 +206,34 @@ def _choose_feed_source_url(endpoint_url: str, parsed) -> str:
 # Ingest helpers
 # ---------------------------------------------------------------------------
 
+
 def register_feed_endpoints(conn) -> None:
     if not FEED_FILE.exists():
         raise FileNotFoundError(f"Feed file not found: {FEED_FILE}")
 
-    feed_urls = [normalize_url(item) for item in load_nonempty_lines(FEED_FILE)]
+    feed_urls = [
+        normalize_url(item) for item in load_nonempty_lines(FEED_FILE)
+    ]
     count = 0
 
     for feed_url in feed_urls:
         if not feed_url:
             continue
-        upsert_endpoint(conn, endpoint_type="feed", url=feed_url, source_id=None)
+        upsert_endpoint(
+            conn, endpoint_type="feed", url=feed_url, source_id=None
+        )
         count += 1
 
     logger.info("Registered %s feed endpoints", count)
 
 
-def ingest_feeds(conn, http_client: HttpClient, stop_event=None, source_id: int | None = None, force: bool = False) -> None:
+def ingest_feeds(
+    conn,
+    http_client: HttpClient,
+    stop_event=None,
+    source_id: int | None = None,
+    force: bool = False,
+) -> None:
     interval = 0 if force else FEED_FETCH_INTERVAL_SECONDS
     endpoints = list_endpoints_due(conn, "feed", interval, source_id=source_id)
     logger.info("Due feed endpoints: %s", len(endpoints))
@@ -218,23 +277,34 @@ def ingest_feeds(conn, http_client: HttpClient, stop_event=None, source_id: int 
                     )
                     continue
                 filter_reason = article_filter_reason(
-                    item.url, item.title, item.summary, source_domain,
+                    item.url,
+                    item.title,
+                    item.summary,
+                    source_domain,
                 )
                 if filter_reason:
                     skipped_irrelevant += 1
                     continue
                 if item.published_at and item.published_at < MIN_ARTICLE_DATE:
                     skipped_irrelevant += 1
-                    logger.debug("Skipping old feed item: %s (%s)", item.url, item.published_at.date())
+                    logger.debug(
+                        "Skipping old feed item: %s (%s)",
+                        item.url,
+                        item.published_at.date(),
+                    )
                     continue
                 if item.title and item.summary:
-                    if not is_cyber_relevant(f"{item.title} {item.summary}", source_domain):
+                    if not is_cyber_relevant(
+                        f"{item.title} {item.summary}", source_domain
+                    ):
                         skipped_irrelevant += 1
                         logger.debug("Early cyber gate drop: %s", item.url)
                         continue
                 candidate_items.append(item)
 
-            existing_map = get_articles_by_urls_batch(conn, [i.url for i in candidate_items])
+            existing_map = get_articles_by_urls_batch(
+                conn, [i.url for i in candidate_items]
+            )
 
             for item in candidate_items:
                 existing = existing_map.get(item.url)
@@ -242,7 +312,8 @@ def ingest_feeds(conn, http_client: HttpClient, stop_event=None, source_id: int 
                     skipped_irrelevant += 1
                     continue
                 discovered_via_json = _merge_json_list(
-                    existing["discovered_via_json"] if existing else None, "feed",
+                    existing["discovered_via_json"] if existing else None,
+                    "feed",
                 )
                 discovery_sources_json = _merge_json_list(
                     existing["discovery_sources_json"] if existing else None,
@@ -264,7 +335,10 @@ def ingest_feeds(conn, http_client: HttpClient, stop_event=None, source_id: int 
             mark_endpoint_success(conn, endpoint["id"])
             logger.info(
                 "Feed done: %s | parsed=%s | saved=%s | skipped=%s",
-                endpoint["url"], len(parsed.items), saved, skipped_irrelevant,
+                endpoint["url"],
+                len(parsed.items),
+                saved,
+                skipped_irrelevant,
             )
 
         except Exception as exc:
@@ -276,10 +350,49 @@ def ingest_feeds(conn, http_client: HttpClient, stop_event=None, source_id: int 
 # Enrich worker — runs one batch per call, called repeatedly by the pool
 # ---------------------------------------------------------------------------
 
-def _enrich_batch(pool, http_client: HttpClient, robots: RobotsCache, stop_event, source_id) -> int:
+
+def _fetch_article_html(
+    http_client: HttpClient,
+    browser: BrowserFetcher | None,
+    url: str,
+) -> tuple[str, bool]:
+    """Fetch article HTML, escalating to the browser fallback when the
+    plain client is blocked. Returns (html, fetched_via_browser)."""
+    browser_ok = browser is not None and browser.enabled
+    domain = domain_from_url(url)
+
+    if browser_ok and browser.prefers_browser(domain):
+        return browser.get_text(url), True
+
+    try:
+        html = http_client.get_text(url)
+    except RuntimeError as exc:
+        if not browser_ok or "HTTP 403" not in str(exc):
+            raise
+        logger.info("Blocked (%s) — retrying with browser: %s", exc, url)
+    else:
+        if not (browser_ok and looks_like_challenge(html)):
+            return html, False
+        logger.info("Challenge page detected — browser retry: %s", url)
+
+    html = browser.get_text(url)
+    browser.remember_domain(domain)
+    return html, True
+
+
+def _enrich_batch(
+    pool,
+    http_client: HttpClient,
+    robots: RobotsCache,
+    stop_event,
+    source_id,
+    browser: BrowserFetcher | None = None,
+) -> int:
     """Grab a locked batch of articles, enrich them, return count processed."""
     with pool.connection() as conn:
-        articles = get_pending_articles(conn, ENRICH_LIMIT_PER_RUN, source_id=source_id)
+        articles = get_pending_articles(
+            conn, ENRICH_LIMIT_PER_RUN, source_id=source_id
+        )
 
     if not articles:
         return 0
@@ -304,7 +417,10 @@ def _enrich_batch(pool, http_client: HttpClient, robots: RobotsCache, stop_event
                 source_domain = cached
 
         filter_reason = article_filter_reason(
-            article["url"], article["title"], article["summary"], source_domain,
+            article["url"],
+            article["title"],
+            article["summary"],
+            source_domain,
         )
         if filter_reason:
             with pool.connection() as conn:
@@ -315,7 +431,9 @@ def _enrich_batch(pool, http_client: HttpClient, robots: RobotsCache, stop_event
                     title=article.get("title"),
                     published_at=article.get("published_at"),
                 )
-            logger.info("Filtered id=%s reason=%s", article["id"], filter_reason)
+            logger.info(
+                "Filtered id=%s reason=%s", article["id"], filter_reason
+            )
             processed += 1
             continue
 
@@ -335,14 +453,47 @@ def _enrich_batch(pool, http_client: HttpClient, robots: RobotsCache, stop_event
         logger.info("Enriching: %s", article["url"])
 
         try:
-            html = http_client.get_text(article["url"])
+            html, via_browser = _fetch_article_html(
+                http_client, browser, article["url"]
+            )
             extracted = extract_article(html, article["url"])
-
             text = (extracted.text or "").strip()
+
+            if (
+                len(text) < MIN_ARTICLE_LENGTH
+                and not via_browser
+                and browser is not None
+                and browser.enabled
+            ):
+                # Thin text at HTTP 200 usually means a JS-rendered
+                # page — retry once with the browser and keep the
+                # better extraction.
+                try:
+                    rendered = browser.get_text(article["url"])
+                    re_extracted = extract_article(rendered, article["url"])
+                    re_text = (re_extracted.text or "").strip()
+                    if len(re_text) > len(text):
+                        html, extracted, text = (
+                            rendered,
+                            re_extracted,
+                            re_text,
+                        )
+                        browser.remember_domain(
+                            domain_from_url(article["url"])
+                        )
+                except Exception:
+                    logger.warning(
+                        "Browser retry failed: %s",
+                        article["url"],
+                        exc_info=True,
+                    )
+
             if len(text) < MIN_ARTICLE_LENGTH:
                 logger.info(
-                    "Extracted article text too short (%d chars, html=%d chars)",
-                    len(text), len(html or ""),
+                    "Extracted article text too short"
+                    " (%d chars, html=%d chars)",
+                    len(text),
+                    len(html or ""),
                 )
 
             indicators = extract_indicators(text)
@@ -350,12 +501,20 @@ def _enrich_batch(pool, http_client: HttpClient, robots: RobotsCache, stop_event
             content_hash = sha256_text(text)
 
             with pool.connection() as conn:
-                primary = find_duplicate_primary(conn, content_hash, article["id"])
+                primary = find_duplicate_primary(
+                    conn, content_hash, article["id"]
+                )
             if primary:
                 with pool.connection() as conn:
-                    mark_article_duplicate(conn, article_id=article["id"], canonical_id=primary["id"])
+                    mark_article_duplicate(
+                        conn,
+                        article_id=article["id"],
+                        canonical_id=primary["id"],
+                    )
                 logger.info(
-                    "Duplicate id=%s -> primary id=%s", article["id"], primary["id"],
+                    "Duplicate id=%s -> primary id=%s",
+                    article["id"],
+                    primary["id"],
                 )
                 processed += 1
                 continue
@@ -369,7 +528,11 @@ def _enrich_batch(pool, http_client: HttpClient, robots: RobotsCache, stop_event
                         title=extracted.title or article.get("title"),
                         published_at=resolved_date,
                     )
-                logger.info("Outdated id=%s date=%s", article["id"], resolved_date.date())
+                logger.info(
+                    "Outdated id=%s date=%s",
+                    article["id"],
+                    resolved_date.date(),
+                )
                 processed += 1
                 continue
 
@@ -398,12 +561,16 @@ def _enrich_batch(pool, http_client: HttpClient, robots: RobotsCache, stop_event
                     indicators_json=json_dump(indicators),
                     outbound_links_json=json_dump(outbound_links),
                 )
-            logger.info("Enriched id=%s links=%s", article["id"], len(outbound_links))
+            logger.info(
+                "Enriched id=%s links=%s", article["id"], len(outbound_links)
+            )
             processed += 1
 
         except Exception as exc:
             with pool.connection() as conn:
-                mark_article_error(conn, article_id=article["id"], error=str(exc))
+                mark_article_error(
+                    conn, article_id=article["id"], error=str(exc)
+                )
             logger.exception("Enrichment failed: %s", article["url"])
             processed += 1
 
@@ -414,10 +581,14 @@ def _enrich_batch(pool, http_client: HttpClient, robots: RobotsCache, stop_event
 # Categorize worker
 # ---------------------------------------------------------------------------
 
+
 def _categorize_batch(pool, stop_event, source_id) -> int:
-    """Grab a locked batch of enriched articles, categorize them, return count."""
+    """Grab a locked batch of enriched articles, categorize them,
+    return count."""
     with pool.connection() as conn:
-        articles = get_uncategorized_articles(conn, CATEGORIZE_LIMIT_PER_RUN, source_id=source_id)
+        articles = get_uncategorized_articles(
+            conn, CATEGORIZE_LIMIT_PER_RUN, source_id=source_id
+        )
 
     if not articles:
         return 0
@@ -446,13 +617,17 @@ def _categorize_batch(pool, stop_event, source_id) -> int:
             )
             with pool.connection() as conn:
                 mark_article_categorized(
-                    conn, article_id=article["id"], categories_json=json_dump(cats),
+                    conn,
+                    article_id=article["id"],
+                    categories_json=json_dump(cats),
                 )
             logger.debug("Categorized id=%s: %s", article["id"], cats)
             processed += 1
 
         except Exception as exc:
-            logger.exception("Categorization failed for id=%s: %s", article["id"], exc)
+            logger.exception(
+                "Categorization failed for id=%s: %s", article["id"], exc
+            )
             processed += 1
 
     return processed
@@ -462,22 +637,43 @@ def _categorize_batch(pool, stop_event, source_id) -> int:
 # Continuous runner
 # ---------------------------------------------------------------------------
 
-def _gather_loop(pool, http_client: HttpClient, robots: RobotsCache, stop_event: threading.Event, source_id, force: bool) -> None:
-    """Runs feed ingestion on intervals until stop_event is set."""
+
+def _gather_loop(
+    pool,
+    http_client: HttpClient,
+    robots: RobotsCache,
+    stop_event: threading.Event,
+    source_id,
+    force: bool,
+) -> None:
+    """Fetch all due feeds on a fixed interval until stop_event is set.
+
+    This is the pipeline's only serial stage: one thread walks every due
+    feed in turn. That is the first thing to parallelize when the source
+    count grows large (see ingest_feeds).
+    """
     logger.info("Gather loop started")
     last_feed_run: float = 0.0
 
     while not stop_event.is_set():
         now = time.monotonic()
 
-        feed_due = force or (now - last_feed_run >= FEED_FETCH_INTERVAL_SECONDS)
+        feed_due = force or (
+            now - last_feed_run >= FEED_FETCH_INTERVAL_SECONDS
+        )
 
         if feed_due:
             try:
                 with pool.connection() as conn:
                     if source_id is None:
                         register_feed_endpoints(conn)
-                    ingest_feeds(conn, http_client, stop_event, source_id=source_id, force=force)
+                    ingest_feeds(
+                        conn,
+                        http_client,
+                        stop_event,
+                        source_id=source_id,
+                        force=force,
+                    )
                 last_feed_run = time.monotonic()
             except Exception:
                 logger.exception("Gather loop error (feeds)")
@@ -487,7 +683,9 @@ def _gather_loop(pool, http_client: HttpClient, robots: RobotsCache, stop_event:
 
         # Sleep until next feed run, checking stop_event every second
         now = time.monotonic()
-        next_feed_in = max(0, FEED_FETCH_INTERVAL_SECONDS - (now - last_feed_run))
+        next_feed_in = max(
+            0, FEED_FETCH_INTERVAL_SECONDS - (now - last_feed_run)
+        )
         sleep_total = int(next_feed_in)
         logger.info("Gather idle — next feed in %ds", int(next_feed_in))
         elapsed = 0
@@ -498,8 +696,10 @@ def _gather_loop(pool, http_client: HttpClient, robots: RobotsCache, stop_event:
     logger.info("Gather loop stopped")
 
 
-def _worker_loop(name: str, batch_fn, stop_event: threading.Event, idle_sleep: float = 2.0) -> None:
-    """Continuously drain a queue by calling batch_fn until stop_event is set."""
+def _worker_loop(
+    name: str, batch_fn, stop_event: threading.Event, idle_sleep: float = 2.0
+) -> None:
+    """Drain a queue by calling batch_fn until stop_event is set."""
     logger.info("%s started", name)
     _idle_log_interval = 60.0  # log "queue empty" at most once per minute
     _last_idle_log: float = 0.0
@@ -513,7 +713,9 @@ def _worker_loop(name: str, batch_fn, stop_event: threading.Event, idle_sleep: f
                     _last_idle_log = now
                 stop_event.wait(idle_sleep)
             else:
-                _last_idle_log = 0.0  # reset so next idle period logs immediately
+                _last_idle_log = (
+                    0.0  # reset so next idle period logs immediately
+                )
         except Exception:
             logger.exception("%s batch error", name)
             stop_event.wait(idle_sleep)
@@ -523,6 +725,7 @@ def _worker_loop(name: str, batch_fn, stop_event: threading.Event, idle_sleep: f
 # ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
+
 
 def run_pipeline(
     stop_event=None,
@@ -550,6 +753,9 @@ def run_pipeline(
     finally:
         bootstrap_conn.close()
 
+    # One shared pool for every thread. Size it so each worker can hold a
+    # connection at once (+4 headroom for the gather thread and short-lived
+    # status writes). Raising the worker counts means raising this too.
     pool = ConnectionPool(
         conninfo=DATABASE_DSN,
         min_size=2,
@@ -558,16 +764,24 @@ def run_pipeline(
         kwargs={"row_factory": dict_row},
     )
 
+    rate_limiter = DomainRateLimiter(
+        MIN_SECONDS_BETWEEN_REQUESTS_PER_DOMAIN,
+        overrides=RATE_LIMIT_OVERRIDES,
+    )
     http_client = HttpClient(
         timeout=REQUEST_TIMEOUT,
         impersonate=IMPERSONATE,
-        min_seconds_between_requests_per_domain=MIN_SECONDS_BETWEEN_REQUESTS_PER_DOMAIN,
+        rate_limiter=rate_limiter,
     )
     robots = RobotsCache(http_client)
 
     run_ingest = stage in (None, "ingest")
     run_enrich = stage in (None, "enrich")
     run_categorize = stage in (None, "categorize")
+
+    # Standby browser fallback, shared by all enrich workers. Lazy: no
+    # browser process is started until the first blocked/empty article.
+    browser = BrowserFetcher(rate_limiter=rate_limiter) if run_enrich else None
 
     threads: list[threading.Thread] = []
 
@@ -583,13 +797,23 @@ def run_pipeline(
         threads.append(t)
 
     # --- Enrich worker threads ---
+    # Each worker runs the same batch function; SKIP LOCKED in
+    # get_pending_articles keeps their batches disjoint (see module docstring).
     if run_enrich:
         for i in range(ENRICH_WORKERS):
             t = threading.Thread(
                 target=_worker_loop,
                 args=(
                     f"enrich-{i}",
-                    lambda _p=pool, _h=http_client, _r=robots, _s=stop_event, _sid=source_id: _enrich_batch(_p, _h, _r, _s, _sid),
+                    functools.partial(
+                        _enrich_batch,
+                        pool,
+                        http_client,
+                        robots,
+                        stop_event,
+                        source_id,
+                        browser,
+                    ),
                     stop_event,
                 ),
                 name=f"enrich-{i}",
@@ -605,7 +829,9 @@ def run_pipeline(
                 target=_worker_loop,
                 args=(
                     f"categorize-{i}",
-                    lambda _p=pool, _s=stop_event, _sid=source_id: _categorize_batch(_p, _s, _sid),
+                    functools.partial(
+                        _categorize_batch, pool, stop_event, source_id
+                    ),
                     stop_event,
                     5.0,
                 ),
@@ -617,7 +843,9 @@ def run_pipeline(
 
     logger.info(
         "Pipeline running: gather=%s enrich_workers=%s categorize_workers=%s",
-        run_ingest, ENRICH_WORKERS if run_enrich else 0, CATEGORIZE_WORKERS if run_categorize else 0,
+        run_ingest,
+        ENRICH_WORKERS if run_enrich else 0,
+        CATEGORIZE_WORKERS if run_categorize else 0,
     )
 
     # Block until stop is requested, then wait for all threads to exit
@@ -630,6 +858,9 @@ def run_pipeline(
 
     for t in threads:
         t.join(timeout=30)
+
+    if browser is not None:
+        browser.close()
 
     try:
         with pool.connection() as conn:

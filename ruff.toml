@@ -1,0 +1,18 @@
+# Lint/format configuration — PEP 8 compliance.
+# Run:  ruff check src/  &&  ruff format src/
+
+# PEP 8: "Limit all lines to a maximum of 79 characters."
+line-length = 79
+target-version = "py312"
+
+extend-exclude = ["venv", "ui", "frontend", "data"]
+
+[lint]
+# E/W = pycodestyle (PEP 8 layout/whitespace)
+# F   = pyflakes (unused imports/variables, undefined names)
+# I   = import ordering (PEP 8 "Imports" section)
+# N   = pep8-naming
+select = ["E", "W", "F", "I", "N"]
+
+[format]
+quote-style = "double"

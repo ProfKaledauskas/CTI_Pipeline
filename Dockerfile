@@ -17,6 +17,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+# Chromium for the Patchright browser fallback (WAF/JS-blocked articles).
+# Adds ~500MB to the image; set INTEL_BROWSER_FALLBACK=0 at runtime to
+# disable the fallback without rebuilding.
+RUN patchright install --with-deps chromium
+
 # ---------------------------------------------------------------------------
 COPY src/ src/
 COPY Resources/ Resources/

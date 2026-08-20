@@ -77,7 +77,11 @@ def _extract_plaintext_sitemap_urls(
 
 def _looks_like_sitemap_url(url: str) -> bool:
     path = urlparse(url).path.lower()
-    return path.endswith(".xml") or path.endswith(".xml.gz") or path.endswith(".gz")
+    return (
+        path.endswith(".xml")
+        or path.endswith(".xml.gz")
+        or path.endswith(".gz")
+    )
 
 
 def _looks_like_plaintext_url_sitemap(url: str) -> bool:
@@ -100,7 +104,9 @@ def discover_sitemap_endpoints(http_client, base_url: str) -> list[str]:
             if line.lower().startswith("sitemap:"):
                 sitemap_url = line.split(":", 1)[1].strip()
                 normalized = normalize_url(sitemap_url)
-                if normalized and _is_allowed_domain(normalized, allowed_domain):
+                if normalized and _is_allowed_domain(
+                    normalized, allowed_domain
+                ):
                     found.append(normalized)
     except Exception:
         pass
@@ -173,20 +179,35 @@ def iter_sitemap_urls(
             logger.warning("Failed to fetch sitemap %s: %s", current, exc)
             continue
 
-        if "<title>Just a moment</title>" in xml_text[:2000] or "awswaf" in xml_text[:2000] or "challenge-container" in xml_text[:2000]:
-            logger.warning("Bot/WAF challenge returned instead of sitemap %s, skipping", current)
+        if (
+            "<title>Just a moment</title>" in xml_text[:2000]
+            or "awswaf" in xml_text[:2000]
+            or "challenge-container" in xml_text[:2000]
+        ):
+            logger.warning(
+                "Bot/WAF challenge returned instead of sitemap %s, skipping",
+                current,
+            )
             continue
 
         try:
             root = ET.fromstring(xml_text)
         except Exception as exc:
-            remaining = (max_urls - len(results)) if not unlimited else max_plaintext_urls_per_sitemap
+            remaining = (
+                (max_urls - len(results))
+                if not unlimited
+                else max_plaintext_urls_per_sitemap
+            )
 
             if not unlimited and remaining <= 0:
                 break
 
             if _looks_like_plaintext_url_sitemap(current):
-                plain_limit = remaining if max_plaintext_urls_per_sitemap <= 0 else min(remaining, max_plaintext_urls_per_sitemap)
+                plain_limit = (
+                    remaining
+                    if max_plaintext_urls_per_sitemap <= 0
+                    else min(remaining, max_plaintext_urls_per_sitemap)
+                )
                 plaintext_items = _extract_plaintext_url_items(
                     xml_text,
                     allowed_domain,
@@ -202,7 +223,9 @@ def iter_sitemap_urls(
                     results.extend(plaintext_items)
                     continue
 
-            fallback_sitemaps = _extract_plaintext_sitemap_urls(xml_text, allowed_domain)
+            fallback_sitemaps = _extract_plaintext_sitemap_urls(
+                xml_text, allowed_domain
+            )
 
             if fallback_sitemaps:
                 logger.warning(
@@ -216,7 +239,9 @@ def iter_sitemap_urls(
                         pending.append(nested)
                 continue
 
-            logger.warning("XML parse failed for sitemap %s, skipping: %s", current, exc)
+            logger.warning(
+                "XML parse failed for sitemap %s, skipping: %s", current, exc
+            )
             continue
 
         root_name = _local_name(root.tag)
@@ -234,21 +259,28 @@ def iter_sitemap_urls(
                 if nested in seen_sitemaps:
                     continue
 
-                # Skip child sitemaps older than min_date when lastmod is present
+                # Skip child sitemaps older than min_date when lastmod
+                # is present
                 if min_date is not None:
                     lastmod = _parse_datetime(_child_text(node, "lastmod"))
                     if lastmod is not None and lastmod < min_date:
                         logger.debug(
-                            "Skipping stale child sitemap %s (lastmod=%s < min_date=%s)",
-                            nested, lastmod.date(), min_date.date(),
+                            "Skipping stale child sitemap %s"
+                            " (lastmod=%s < min_date=%s)",
+                            nested,
+                            lastmod.date(),
+                            min_date.date(),
                         )
                         continue
 
-                # Apply domain-specific sitemap filter on recursively found children
+                # Apply domain-specific sitemap filter on recursively
+                # found children
                 if sitemap_filter_fn is not None:
                     reason = sitemap_filter_fn(nested, source_domain)
                     if reason:
-                        logger.debug("Skipping child sitemap %s: %s", nested, reason)
+                        logger.debug(
+                            "Skipping child sitemap %s: %s", nested, reason
+                        )
                         continue
 
                 pending.append(nested)
@@ -261,29 +293,47 @@ def iter_sitemap_urls(
                 if not loc:
                     continue
                 normalized = normalize_url(urljoin(current, loc))
-                if not normalized or domain_from_url(normalized) != allowed_domain:
+                if (
+                    not normalized
+                    or domain_from_url(normalized) != allowed_domain
+                ):
                     continue
                 lastmod_at = _parse_datetime(_child_text(node, "lastmod"))
 
                 # Skip articles whose lastmod is before min_date
-                if min_date is not None and lastmod_at is not None and lastmod_at < min_date:
+                if (
+                    min_date is not None
+                    and lastmod_at is not None
+                    and lastmod_at < min_date
+                ):
                     continue
 
-                results.append(SitemapItem(url=normalized, lastmod_at=lastmod_at))
+                results.append(
+                    SitemapItem(url=normalized, lastmod_at=lastmod_at)
+                )
                 if not unlimited and len(results) >= max_urls:
                     break
 
         else:
-            fallback_sitemaps = _extract_plaintext_sitemap_urls(xml_text, allowed_domain)
+            fallback_sitemaps = _extract_plaintext_sitemap_urls(
+                xml_text, allowed_domain
+            )
             if fallback_sitemaps:
                 logger.warning(
-                    "Unexpected sitemap root '%s' for %s, recovered %s nested sitemap URLs",
-                    root_name, current, len(fallback_sitemaps),
+                    "Unexpected sitemap root '%s' for %s,"
+                    " recovered %s nested sitemap URLs",
+                    root_name,
+                    current,
+                    len(fallback_sitemaps),
                 )
                 for nested in fallback_sitemaps:
                     if nested not in seen_sitemaps:
                         pending.append(nested)
                 continue
-            logger.warning("Unexpected sitemap root '%s' for %s, skipping", root_name, current)
+            logger.warning(
+                "Unexpected sitemap root '%s' for %s, skipping",
+                root_name,
+                current,
+            )
 
     return results

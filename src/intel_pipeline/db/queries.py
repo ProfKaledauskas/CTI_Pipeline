@@ -25,7 +25,8 @@ def init_db(conn: psycopg.Connection) -> None:
     CREATE TABLE IF NOT EXISTS discovery_endpoints (
         id SERIAL PRIMARY KEY,
         source_id INTEGER REFERENCES sources(id) ON DELETE SET NULL,
-        endpoint_type TEXT NOT NULL CHECK (endpoint_type IN ('feed', 'sitemap')),
+        endpoint_type TEXT NOT NULL
+            CHECK (endpoint_type IN ('feed', 'sitemap')),
         url TEXT NOT NULL,
         last_checked_at TIMESTAMPTZ,
         last_success_at TIMESTAMPTZ,
@@ -53,7 +54,8 @@ def init_db(conn: psycopg.Connection) -> None:
         discovered_via_json TEXT NOT NULL DEFAULT '[]',
         discovery_sources_json TEXT NOT NULL DEFAULT '[]',
         status TEXT NOT NULL DEFAULT 'discovered'
-            CHECK (status IN ('discovered', 'enriched', 'error', 'filtered', 'outdated')),
+            CHECK (status IN ('discovered', 'enriched', 'error',
+                              'filtered', 'outdated')),
         error TEXT,
         first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -68,7 +70,7 @@ def init_db(conn: psycopg.Connection) -> None:
 
     CREATE INDEX IF NOT EXISTS idx_articles_published_at
         ON articles(published_at);
-        
+
     ALTER TABLE sources
     ADD COLUMN IF NOT EXISTS last_sitemap_discovery_at TIMESTAMPTZ;
 
@@ -76,7 +78,8 @@ def init_db(conn: psycopg.Connection) -> None:
     ADD COLUMN IF NOT EXISTS last_sitemap_discovery_error TEXT;
 
     ALTER TABLE articles
-    ADD COLUMN IF NOT EXISTS canonical_id BIGINT REFERENCES articles(id) ON DELETE SET NULL;
+    ADD COLUMN IF NOT EXISTS canonical_id BIGINT
+        REFERENCES articles(id) ON DELETE SET NULL;
 
     CREATE INDEX IF NOT EXISTS idx_articles_status_published_at
         ON articles(status, published_at DESC);
@@ -92,33 +95,36 @@ def init_db(conn: psycopg.Connection) -> None:
     BEGIN
         ALTER TABLE articles DROP CONSTRAINT IF EXISTS articles_status_check;
         ALTER TABLE articles ADD CONSTRAINT articles_status_check
-            CHECK (status IN ('discovered', 'enriched', 'error', 'filtered', 'outdated'));
+            CHECK (status IN ('discovered', 'enriched', 'error',
+                              'filtered', 'outdated'));
     END$$;
 
     ALTER TABLE articles
     ADD COLUMN IF NOT EXISTS categories_json TEXT;
 
     ALTER TABLE articles
-    ADD COLUMN IF NOT EXISTS categories_reviewed BOOLEAN NOT NULL DEFAULT FALSE;
+    ADD COLUMN IF NOT EXISTS categories_reviewed BOOLEAN
+        NOT NULL DEFAULT FALSE;
 
     ALTER TABLE sources
     ADD COLUMN IF NOT EXISTS priority SMALLINT NOT NULL DEFAULT 5;
 
     ALTER TABLE articles
     ADD COLUMN IF NOT EXISTS outbound_links_json TEXT;
-    
+
     ALTER TABLE articles ADD COLUMN IF NOT EXISTS opencti_status TEXT
         CHECK (opencti_status IN ('pushed', 'pending', 'duplicate', 'error'));
-        
+
     ALTER TABLE articles ADD COLUMN IF NOT EXISTS opencti_report_id TEXT;
-    
+
     ALTER TABLE articles ADD COLUMN IF NOT EXISTS opencti_error TEXT;
     """
 
     with conn.cursor() as cur:
         cur.execute(sql)
     conn.commit()
-    
+
+
 def get_source_by_id(conn: psycopg.Connection, source_id: int) -> dict | None:
     with conn.cursor() as cur:
         cur.execute("SELECT * FROM sources WHERE id = %s", (source_id,))
@@ -126,10 +132,13 @@ def get_source_by_id(conn: psycopg.Connection, source_id: int) -> dict | None:
     return row
 
 
-def set_source_priority(conn: psycopg.Connection, source_id: int, priority: int) -> None:
+def set_source_priority(
+    conn: psycopg.Connection, source_id: int, priority: int
+) -> None:
     with conn.cursor() as cur:
         cur.execute(
-            "UPDATE sources SET priority = %s, updated_at = NOW() WHERE id = %s",
+            "UPDATE sources SET priority = %s, updated_at = NOW()"
+            " WHERE id = %s",
             (priority, source_id),
         )
     conn.commit()
@@ -166,6 +175,7 @@ def list_sources(conn: psycopg.Connection) -> list[dict]:
         rows = cur.fetchall()
     return rows
 
+
 def list_sources_due_for_sitemap_discovery(
     conn: psycopg.Connection,
     interval_seconds: int,
@@ -175,8 +185,13 @@ def list_sources_due_for_sitemap_discovery(
     params: list = []
 
     if interval_seconds > 0:
-        cutoff = datetime.now(timezone.utc) - timedelta(seconds=interval_seconds)
-        conditions.append("(last_sitemap_discovery_at IS NULL OR last_sitemap_discovery_at <= %s)")
+        cutoff = datetime.now(timezone.utc) - timedelta(
+            seconds=interval_seconds
+        )
+        conditions.append(
+            "(last_sitemap_discovery_at IS NULL"
+            " OR last_sitemap_discovery_at <= %s)"
+        )
         params.append(cutoff)
 
     if source_id is not None:
@@ -184,7 +199,11 @@ def list_sources_due_for_sitemap_discovery(
         params.append(source_id)
 
     where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
-    order = "ORDER BY last_sitemap_discovery_at NULLS FIRST, domain" if interval_seconds > 0 else "ORDER BY domain"
+    order = (
+        "ORDER BY last_sitemap_discovery_at NULLS FIRST, domain"
+        if interval_seconds > 0
+        else "ORDER BY domain"
+    )
     query = f"SELECT * FROM sources {where} {order}"
 
     with conn.cursor() as cur:
@@ -239,7 +258,9 @@ def list_endpoints_due(
     params: list = [endpoint_type]
 
     if interval_seconds > 0:
-        cutoff = datetime.now(timezone.utc) - timedelta(seconds=interval_seconds)
+        cutoff = datetime.now(timezone.utc) - timedelta(
+            seconds=interval_seconds
+        )
         conditions.append("(last_checked_at IS NULL OR last_checked_at <= %s)")
         params.append(cutoff)
 
@@ -248,7 +269,11 @@ def list_endpoints_due(
         params.append(source_id)
 
     where = "WHERE " + " AND ".join(conditions)
-    order = "ORDER BY last_checked_at NULLS FIRST, id" if interval_seconds > 0 else "ORDER BY id"
+    order = (
+        "ORDER BY last_checked_at NULLS FIRST, id"
+        if interval_seconds > 0
+        else "ORDER BY id"
+    )
     query = f"SELECT * FROM discovery_endpoints {where} {order}"
 
     with conn.cursor() as cur:
@@ -256,6 +281,7 @@ def list_endpoints_due(
         rows = cur.fetchall()
 
     return rows
+
 
 def mark_article_filtered(
     conn: psycopg.Connection,
@@ -279,6 +305,7 @@ def mark_article_filtered(
         cur.execute(query, (reason[:3000], title, published_at, article_id))
     conn.commit()
 
+
 def upsert_endpoint(
     conn: psycopg.Connection,
     *,
@@ -291,7 +318,8 @@ def upsert_endpoint(
     VALUES (%s, %s, %s)
     ON CONFLICT (endpoint_type, url)
     DO UPDATE SET
-        source_id = COALESCE(EXCLUDED.source_id, discovery_endpoints.source_id),
+        source_id =
+            COALESCE(EXCLUDED.source_id, discovery_endpoints.source_id),
         updated_at = NOW()
     RETURNING *
     """
@@ -453,13 +481,16 @@ def get_article_by_url(conn: psycopg.Connection, url: str) -> dict | None:
     return row
 
 
-def get_articles_by_urls_batch(conn: psycopg.Connection, urls: list[str]) -> dict[str, dict]:
+def get_articles_by_urls_batch(
+    conn: psycopg.Connection, urls: list[str]
+) -> dict[str, dict]:
     """Return {url: article_row} for all urls that already exist in the DB."""
     if not urls:
         return {}
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT id, url, status, discovered_via_json, discovery_sources_json FROM articles WHERE url = ANY(%s)",
+            "SELECT id, url, status, discovered_via_json,"
+            " discovery_sources_json FROM articles WHERE url = ANY(%s)",
             (urls,),
         )
         rows = cur.fetchall()
@@ -687,8 +718,11 @@ def get_uncategorized_articles(
     return rows
 
 
-def get_cited_domains(conn: psycopg.Connection, limit: int = 100) -> list[dict]:
-    """Return external domains cited in enriched articles, ranked by citation count.
+def get_cited_domains(
+    conn: psycopg.Connection, limit: int = 100
+) -> list[dict]:
+    """Return external domains cited in enriched articles, ranked by
+    citation count.
 
     Only returns domains not already registered as sources.
     """

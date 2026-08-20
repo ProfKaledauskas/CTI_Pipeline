@@ -55,9 +55,7 @@ def parse_feed(content: bytes) -> FeedParseResult:
 
         title = (entry.get("title") or "").strip() or None
         summary = (
-            entry.get("summary")
-            or entry.get("description")
-            or ""
+            entry.get("summary") or entry.get("description") or ""
         ).strip() or None
 
         items.append(
