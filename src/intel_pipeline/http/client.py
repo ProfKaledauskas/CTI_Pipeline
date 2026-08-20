@@ -12,6 +12,19 @@ PERMANENT_ERRORS = {401, 403, 404, 410}
 TRANSIENT_ERRORS = {429, 500, 502, 503, 504}
 
 
+class HttpError(RuntimeError):
+    """A final (non-retryable, or retry-exhausted) HTTP error response.
+
+    Carries the numeric ``status`` so callers can decide whether the
+    failure is worth escalating to the browser fallback (e.g. 403/429).
+    """
+
+    def __init__(self, status: int, url: str) -> None:
+        super().__init__(f"HTTP {status} for {url}")
+        self.status = status
+        self.url = url
+
+
 class HttpClient:
     """Thread-safe HTTP client. Each thread gets its own curl Session."""
 
@@ -68,7 +81,7 @@ class HttpClient:
                 return response
 
             if status in PERMANENT_ERRORS:
-                raise RuntimeError(f"HTTP {status} for {url}")
+                raise HttpError(status, url)
 
             if status in TRANSIENT_ERRORS:
                 if attempt < max_attempts - 1:
@@ -88,9 +101,9 @@ class HttpClient:
                     )
                     time.sleep(delay)
                     continue
-                raise RuntimeError(f"HTTP {status} for {url}")
+                raise HttpError(status, url)
 
-            raise RuntimeError(f"HTTP {status} for {url}")
+            raise HttpError(status, url)
 
         raise RuntimeError(f"All {max_attempts} attempts failed for {url}")
 

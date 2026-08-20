@@ -1,8 +1,13 @@
 """Headless-browser fallback fetcher (Patchright).
 
-Standby for article pages that defeat the plain HTTP client: WAF 403s,
-anti-bot challenge pages served with HTTP 200, and client-side-rendered
-pages whose static HTML extracts to (near-)empty text.
+Standby for requests that defeat the plain HTTP client:
+
+* Article pages — WAF 403s, anti-bot challenge pages served with HTTP 200,
+  and client-side-rendered pages that extract to (near-)empty text.
+  Fetched with ``get_text`` (fully rendered DOM).
+* Feed endpoints — 403/429 bot-walls on RSS/Atom URLs. Fetched with
+  ``get_bytes`` (raw response body, so feedparser sees real XML, not the
+  browser's XML-viewer wrapper).
 """
 
 import logging
@@ -104,12 +109,20 @@ class BrowserFetcher:
     # -- fetching -------------------------------------------------------
 
     def get_text(self, url: str) -> str:
-        """Return fully rendered page HTML for url."""
+        """Return fully rendered page HTML for url (for article pages)."""
         if not self.enabled:
             raise RuntimeError("Browser fallback is disabled")
         if self._rate_limiter is not None:
             self._rate_limiter.wait(url)
         return self._executor.submit(self._fetch, url).result()
+
+    def get_bytes(self, url: str) -> bytes:
+        """Return the raw response bytes for url (for RSS/Atom feeds)."""
+        if not self.enabled:
+            raise RuntimeError("Browser fallback is disabled")
+        if self._rate_limiter is not None:
+            self._rate_limiter.wait(url)
+        return self._executor.submit(self._fetch_bytes, url).result()
 
     def close(self) -> None:
         if self._browser is not None or self._pw is not None:
@@ -176,6 +189,53 @@ class BrowserFetcher:
             if looks_like_challenge(html):
                 raise RuntimeError(f"Challenge page not cleared for {url}")
             return html
+        finally:
+            context.close()
+
+    def _fetch_bytes(self, url: str) -> bytes:
+        # Feeds want the raw XML bytes, not a rendered DOM. We still open a
+        # real page first so any JS/WAF challenge gets solved and its
+        # clearance cookie lands in the context; then we read raw bytes.
+        context = self._ensure_browser().new_context()
+        try:
+            page = context.new_page()
+            try:
+                response = page.goto(
+                    url,
+                    timeout=self._timeout_ms,
+                    wait_until="domcontentloaded",
+                )
+            except Exception:
+                # e.g. a feed the browser tries to download rather than
+                # render — fall through to a direct context request.
+                response = None
+
+            try:
+                landing = page.content()
+            except Exception:
+                landing = ""
+
+            if looks_like_challenge(landing):
+                for _ in range(BROWSER_CHALLENGE_RETRIES):
+                    page.wait_for_timeout(
+                        BROWSER_CHALLENGE_WAIT_SECONDS * 1000
+                    )
+                    landing = page.content()
+                    if not looks_like_challenge(landing):
+                        break
+                if looks_like_challenge(landing):
+                    raise RuntimeError(f"Challenge page not cleared for {url}")
+                response = None  # re-fetch raw bytes now that we're cleared
+
+            if response is not None:
+                body = response.body()
+                if body:
+                    return body
+
+            # Raw request inside the browser context: reuses the clearance
+            # cookies and browser fingerprint, returns the unrendered body.
+            api = context.request.get(url, timeout=self._timeout_ms)
+            return api.body()
         finally:
             context.close()
 

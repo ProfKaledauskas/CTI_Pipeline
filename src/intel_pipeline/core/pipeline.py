@@ -84,6 +84,7 @@ from ..http import (
     BrowserFetcher,
     DomainRateLimiter,
     HttpClient,
+    HttpError,
     RobotsCache,
     looks_like_challenge,
 )
@@ -109,6 +110,11 @@ _TERMINAL_STATUSES = frozenset({"enriched", "filtered", "outdated", "error"})
 # ---------------------------------------------------------------------------
 ENRICH_WORKERS = int(os.getenv("INTEL_ENRICH_WORKERS", "4"))
 CATEGORIZE_WORKERS = int(os.getenv("INTEL_CATEGORIZE_WORKERS", "2"))
+
+# HTTP statuses where a plain-client failure is worth retrying through the
+# browser fallback: bot-walls (403), rate-limit walls (429), and the 503s
+# some WAFs serve to non-browser clients.
+BROWSER_FALLBACK_STATUSES = frozenset({403, 429, 503})
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -233,6 +239,7 @@ def ingest_feeds(
     stop_event=None,
     source_id: int | None = None,
     force: bool = False,
+    browser: BrowserFetcher | None = None,
 ) -> None:
     interval = 0 if force else FEED_FETCH_INTERVAL_SECONDS
     endpoints = list_endpoints_due(conn, "feed", interval, source_id=source_id)
@@ -245,7 +252,7 @@ def ingest_feeds(
         logger.info("Fetching feed: %s", endpoint["url"])
 
         try:
-            content = http_client.get_bytes(endpoint["url"])
+            content = _fetch_feed_bytes(http_client, browser, endpoint["url"])
             parsed = parse_feed(content)
 
             source_url = _choose_feed_source_url(endpoint["url"], parsed)
@@ -366,10 +373,12 @@ def _fetch_article_html(
 
     try:
         html = http_client.get_text(url)
-    except RuntimeError as exc:
-        if not browser_ok or "HTTP 403" not in str(exc):
+    except HttpError as exc:
+        if not browser_ok or exc.status not in BROWSER_FALLBACK_STATUSES:
             raise
-        logger.info("Blocked (%s) — retrying with browser: %s", exc, url)
+        logger.info(
+            "Blocked (HTTP %s) — retrying with browser: %s", exc.status, url
+        )
     else:
         if not (browser_ok and looks_like_challenge(html)):
             return html, False
@@ -378,6 +387,40 @@ def _fetch_article_html(
     html = browser.get_text(url)
     browser.remember_domain(domain)
     return html, True
+
+
+def _fetch_feed_bytes(
+    http_client: HttpClient,
+    browser: BrowserFetcher | None,
+    url: str,
+) -> bytes:
+    """Fetch raw feed bytes, escalating to the browser fallback when the
+    plain client is bot-walled (403/429/503) or handed a challenge page."""
+    browser_ok = browser is not None and browser.enabled
+    domain = domain_from_url(url)
+
+    if browser_ok and browser.prefers_browser(domain):
+        return browser.get_bytes(url)
+
+    try:
+        content = http_client.get_bytes(url)
+    except HttpError as exc:
+        if not browser_ok or exc.status not in BROWSER_FALLBACK_STATUSES:
+            raise
+        logger.info(
+            "Feed blocked (HTTP %s) — retrying with browser: %s",
+            exc.status,
+            url,
+        )
+    else:
+        head = content[:100_000].decode("utf-8", "ignore")
+        if not (browser_ok and looks_like_challenge(head)):
+            return content
+        logger.info("Feed challenge page detected — browser retry: %s", url)
+
+    content = browser.get_bytes(url)
+    browser.remember_domain(domain)
+    return content
 
 
 def _enrich_batch(
@@ -645,6 +688,7 @@ def _gather_loop(
     stop_event: threading.Event,
     source_id,
     force: bool,
+    browser: BrowserFetcher | None = None,
 ) -> None:
     """Fetch all due feeds on a fixed interval until stop_event is set.
 
@@ -673,6 +717,7 @@ def _gather_loop(
                         stop_event,
                         source_id=source_id,
                         force=force,
+                        browser=browser,
                     )
                 last_feed_run = time.monotonic()
             except Exception:
@@ -779,9 +824,14 @@ def run_pipeline(
     run_enrich = stage in (None, "enrich")
     run_categorize = stage in (None, "categorize")
 
-    # Standby browser fallback, shared by all enrich workers. Lazy: no
-    # browser process is started until the first blocked/empty article.
-    browser = BrowserFetcher(rate_limiter=rate_limiter) if run_enrich else None
+    # Standby browser fallback, shared by the gather thread (blocked feeds)
+    # and the enrich workers (blocked/empty articles). Lazy: no browser
+    # process starts until the first blocked fetch actually needs it.
+    browser = (
+        BrowserFetcher(rate_limiter=rate_limiter)
+        if (run_ingest or run_enrich)
+        else None
+    )
 
     threads: list[threading.Thread] = []
 
@@ -789,7 +839,15 @@ def run_pipeline(
     if run_ingest:
         t = threading.Thread(
             target=_gather_loop,
-            args=(pool, http_client, robots, stop_event, source_id, force),
+            args=(
+                pool,
+                http_client,
+                robots,
+                stop_event,
+                source_id,
+                force,
+                browser,
+            ),
             name="gather",
             daemon=True,
         )

@@ -51,3 +51,184 @@ https://www.volexity.com/feed
 https://dti.domaintools.com/
 https://mallory.ai/feed/stories
 https://www.picussecurity.com/resource/rss.xml
+
+# Added 2026-08-20 from awesome-threat-intel README.
+# Each validated: fetched OK, parses as a feed, has an entry newer than
+# MIN_ARTICLE_DATE, and is not already covered above (deduped by resolved
+# source domain, not just feed URL).
+https://arstechnica.com/tag/security/feed/
+https://blog.0patch.com/feeds/posts/default
+https://blog.cloudflare.com/tag/security/rss
+https://blog.eclecticiq.com/rss.xml
+https://blog.malwarebytes.com/feed/
+https://blog.qualys.com/feed
+https://blog.quarkslab.com/feeds/all.rss.xml
+https://blog.virustotal.com/feeds/posts/default
+https://blogs.cisco.com/security/feed
+https://blogs.quickheal.com/feed/
+https://cofense.com/feed/
+https://feeds.feedburner.com/govtech/blogs/lohrmann_on_infrastructure
+# Trend Micro's feed host has no valid HTTPS cert; must stay http.
+http://feeds.trendmicro.com/TrendMicroSimplySecurity
+https://googleonlinesecurity.blogspot.com/atom.xml
+https://googleprojectzero.blogspot.com/feeds/posts/default
+https://medium.com/feed/@sebdraven
+https://sensepost.com/rss.xml
+https://socprime.com/blog/feed/
+https://www.bellingcat.com/feed/
+https://www.bitdefender.com/blog/api/rss/labs/
+https://www.cisecurity.org/feed/advisories
+https://www.darknet.org.uk/feed/
+https://www.grahamcluley.com/feed/
+https://www.hackmageddon.com/feed/
+https://www.malware-traffic-analysis.net/blog-entries.rss
+https://www.mcafee.com/blogs/feed
+https://www.nist.gov/blogs/cybersecurity-insights/rss.xml
+https://www.proofpoint.com/us/rss.xml
+https://www.sentinelone.com/labs/feed/
+https://www.techrepublic.com/rssfeeds/topic/security/?feedType=rssfeeds
+https://www.troyhunt.com/rss/
+https://www.upguard.com/breaches/rss.xml
+https://www.virusbulletin.com/rss
+https://www.wired.com/feed/category/security/latest/rss
+https://www.zdnet.com/topic/security/rss.xml
+# ---------------------------------------------------------------------------
+# Added 2026-08-20 (batch 2). Each fetched OK, parsed as a feed, and has an
+# entry newer than MIN_ARTICLE_DATE. Deduped per feed URL (www/trailing slash
+# normalized), so distinct same-site feeds (e.g. CISA all vs ics-advisories)
+# are kept while trivial variants are not.
+# ---------------------------------------------------------------------------
+https://advisories.ncsc.nl/rss/advisories
+https://any.run/cybersecurity-blog/feed/
+https://blog.detectify.com/feed/
+https://blog.rapid7.com/rss/
+https://breakingdefense.com/feed/
+https://businessinsights.bitdefender.com/rss.xml
+https://c4ads.org/feed/
+https://cert-portal.siemens.com/productcert/rss/advisories.rss
+https://cert.europa.eu/publications/security-advisories-rss
+https://cert.gov.ua/api/articles/rss
+https://cert.lv/en/feed/atom/all
+https://cert.pl/en/rss.xml
+https://cotidianul.md/feed/
+https://databreaches.net/feed/
+https://developer.apple.com/news/releases/rss/releases.rss
+https://dfrlab.org/feed/
+https://ecfr.eu/feed/
+https://euvsdisinfo.eu/feed/
+https://feeds.feedburner.com/akamai/blog
+https://frontelligence.substack.com/feed
+https://heimdalsecurity.com/blog/feed
+https://icds.ee/en/feed/
+https://ics-cert.kaspersky.com/feed/
+https://incidentdatabase.ai/rss.xml
+https://jamestown.org/feed/
+https://jfj.fund/feed/
+https://labs.detectify.com/feed/
+https://mazebolt.com/feed/
+https://medium.com/feed/anton-on-security
+https://meduza.io/rss/en/all
+https://mil.ee/en/feed/
+https://moldova1.md/rss
+https://moldovalive.md/feed/
+https://news.google.com/rss/search?q=Belarus+cyberattack+OR+hackers+OR+cybersecurity&hl=en-US&gl=US&ceid=US:en
+https://news.google.com/rss/search?q=China+cyberattack+OR+hackers+OR+cyber+espionage&hl=en-US&gl=US&ceid=US:en
+https://news.google.com/rss/search?q=Iran+cyberattack+OR+hackers+OR+cybersecurity&hl=en-US&gl=US&ceid=US:en
+https://news.google.com/rss/search?q=cyber+OR+hacking+OR+ransomware+site:fbi.gov&hl=en-US&gl=US&ceid=US:en
+https://news.google.com/rss/search?q=cyber+OR+hacking+OR+ransomware+site:justice.gov&hl=en-US&gl=US&ceid=US:en
+https://news.google.com/rss/search?q=cyberattack+OR+ransomware+site%3Areuters.com&hl=en-US&gl=US&ceid=US:en
+https://news.google.com/rss/search?q=cybersecurity+advisory+site:nsa.gov&hl=en-US&gl=US&ceid=US:en
+https://news.risky.biz/feed/
+https://niebezpiecznik.pl/feed/
+https://notesfrompoland.com/feed/
+https://novayagazeta.eu/feed/rss/en
+https://openai.com/blog/rss.xml
+https://portswigger.net/blog/rss
+https://radiomoldova.md/rss
+https://realitatea.md/feed/
+https://redcanary.com/feed/
+https://ridl.io/feed/
+https://securitylab.amnesty.org/feed/
+https://sekurak.pl/feed/
+https://thedfirreport.com/feed/
+https://threatmon.io/feed/
+https://tv8.md/feed/
+https://ukdefencejournal.org.uk/feed/
+https://us-cert.cisa.gov/ncas/analysis-reports.xml
+https://us-cert.cisa.gov/ncas/current-activity.xml
+https://venturebeat.com/category/ai/feed/
+https://visegradinsight.eu/feed/
+https://warontherocks.com/feed/
+https://warsawinstitute.org/feed/
+https://watchdog.md/en/feed/
+https://www.atlanticcouncil.org/feed/
+https://www.baltictimes.com/rss/
+https://www.cert.se/feed/rss.xml
+https://www.cert.ssi.gouv.fr/alerte/feed/
+https://www.cert.ssi.gouv.fr/avis/feed/
+https://www.cisa.gov/cisa/blog.xml
+https://www.cisa.gov/cybersecurity-advisories/all.xml
+https://www.cisa.gov/cybersecurity-advisories/ics-advisories.xml
+https://www.cisa.gov/news.xml
+https://www.cm-alliance.com/cybersecurity-blog/rss.xml
+https://www.comparitech.com/blog/feed/
+https://www.crowdstrike.com/blog/feed/
+https://www.cyber.gc.ca/api/cccs/rss/v1/get?feed=alerts_advisories&lang=en
+https://www.cybereason.com/blog/rss.xml
+https://www.debunk.org/blog-feed.xml
+https://www.defensenews.com/arc/outboundfeeds/rss/category/global/europe/?outputType=xml
+https://www.dexpose.io/feed
+https://www.disinfo.eu/feed/
+https://www.dnsc.ro/feed
+https://www.eff.org/rss/updates.xml
+https://www.elastic.co/security-labs/rss/feed.xml
+https://www.fiia.fi/en/feed
+https://www.group-ib.com/blog/rss.xml
+https://www.helpnetsecurity.com/feed/
+https://www.huntress.com/blog/rss.xml
+https://www.ic3.gov/CSA/RSS
+https://www.intrinsec.com/en/feed/
+https://www.jpcert.or.jp/english/rss/jpcert-en.rdf
+https://www.justsecurity.org/feed/
+https://www.kaspersky.com/blog/feed/
+https://www.kyivpost.com/feed
+https://www.mod.gov.lv/en/rss.xml
+https://www.nationalcrimeagency.gov.uk/news?format=feed&type=rss
+https://www.navalnews.com/feed/
+https://www.ncsc.gov.uk/api/1/services/v1/all-rss-feed.xml
+https://www.occrp.org/en/feed
+https://www.osw.waw.pl/en/rss.xml
+https://www.pravda.com.ua/eng/rss/
+https://www.recordedfuture.com/feed
+https://www.rusi.org/rss/latest-commentary.xml
+https://www.technologyreview.com/topic/artificial-intelligence/feed
+https://www.themoscowtimes.com/rss/news
+https://www.theregister.com/security/headlines.atom
+https://www.thezdi.com/blog?format=rss
+https://www.truesec.com/hub/blog/rss
+https://www.ukrinform.net/rss/block-lastnews
+https://www.varonis.com/blog/rss.xml
+https://www.wiz.io/blog/rss.xml
+https://www.zataz.com/rss/zataz-news.rss
+https://www.zdg.md/feed/
+https://www.zetter-zeroday.com/feed
+https://www.zscaler.com/blogs/feeds/security-research
+https://zaufanatrzeciastrona.pl/feed/
+
+# EU institutional feeds. europol verified working. ec.europa.eu closes the
+# connection from this host (curl 56) even off-VPN — keep but watch for errors.
+https://ec.europa.eu/commission/presscorner/api/rss?language=en
+https://www.europol.europa.eu/rss.xml
+
+# Added 2026-08-20 (batch 3). These 403 the plain curl_cffi client but are
+# recovered by the Patchright browser fallback (403/429 feed escalation).
+https://blog.didierstevens.com/feed/
+https://blog.fox-it.com/feed/
+https://cepa.org/feed/
+https://thisweekin4n6.com/feed/
+
+# Added 2026-08-20 (batch 4). Recovered after the VPN was turned off — these
+# were IP-reputation 403/429s under the VPN exit; fine over plain curl now.
+https://kam.lt/feed/
+https://news.err.ee/rss/politics
+https://www.ipn.md/en/rss
