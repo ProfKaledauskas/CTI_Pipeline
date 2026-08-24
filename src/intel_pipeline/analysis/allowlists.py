@@ -24,8 +24,30 @@ _VERSION_CONTEXT = re.compile(
 )
 
 
+# Well-known benign public IPs (DNS resolvers, etc.) that pepper articles as
+# examples but are never the indicator of interest.
+BENIGN_IPS: frozenset[str] = frozenset(
+    {
+        "8.8.8.8",
+        "8.8.4.4",  # Google DNS
+        "1.1.1.1",
+        "1.0.0.1",  # Cloudflare DNS
+        "9.9.9.9",
+        "149.112.112.112",  # Quad9
+        "208.67.222.222",
+        "208.67.220.220",  # OpenDNS
+        "4.2.2.1",
+        "4.2.2.2",  # Level3
+        "8.8.8.0",
+        "192.0.2.1",  # TEST-NET example
+    }
+)
+
+
 def is_reserved_ip(value: str) -> bool:
-    """True for private/reserved/loopback/etc. — not a routable indicator."""
+    """True for private/reserved/loopback/benign — not a real indicator."""
+    if value in BENIGN_IPS:
+        return True
     try:
         ip = ipaddress.ip_address(value)
     except ValueError:

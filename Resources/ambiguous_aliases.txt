@@ -1,0 +1,59 @@
+# Threat-actor aliases that are also common words/products, so matching on
+# them causes false positives (e.g. Earth Lusca's alias "chromium" matches
+# any article about the Chromium browser). These terms are dropped from group
+# matching; the canonical group name and distinctive aliases are kept.
+# One term per line, case-insensitive; comments start with #.
+
+# Browsers / OS / products
+chromium
+chrome
+safari
+firefox
+edge
+opera
+brave
+android
+windows
+
+# Element / mineral / material names used in vendor naming schemes
+carbon
+cobalt
+silicon
+mercury
+radium
+sulfur
+neon
+argon
+helium
+lithium
+copper
+nickel
+zinc
+iron
+gold
+silver
+lead
+tin
+
+# Common English words that appear as codenames
+silence
+equation
+comment
+energetic
+gothic
+stone
+deep
+shadow
+storm
+wind
+cloud
+ghost
+wizard
+charming
+sea turtle
+turtle
+dragon
+tiger
+group
+team
+crew

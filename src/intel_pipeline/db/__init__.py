@@ -5,6 +5,7 @@ from .queries import (
     get_cited_domains,
     get_connection,
     get_counts,
+    get_indicator_stats,
     get_pending_articles,
     get_source_by_id,
     get_uncategorized_articles,
@@ -24,6 +25,7 @@ from .queries import (
     mark_source_sitemap_discovery_error,
     mark_source_sitemap_discovery_success,
     upsert_article,
+    upsert_article_indicators,
     upsert_endpoint,
     upsert_source,
 )
@@ -35,6 +37,7 @@ __all__ = [
     "get_cited_domains",
     "get_connection",
     "get_counts",
+    "get_indicator_stats",
     "get_pending_articles",
     "get_source_by_id",
     "init_db",
@@ -54,6 +57,7 @@ __all__ = [
     "mark_article_categorized",
     "get_uncategorized_articles",
     "upsert_article",
+    "upsert_article_indicators",
     "upsert_endpoint",
     "upsert_source",
 ]

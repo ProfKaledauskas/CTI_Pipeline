@@ -103,6 +103,14 @@ def article_to_bundle(
         article.get("categories_json")
     )
 
+    # Optional rich IOC records ({value, confidence, ...}) carry per-IOC
+    # confidence into OpenCTI; fall back to no confidence from the flat blob.
+    conf_by_value: dict[str, int] = {}
+    for rec in article.get("iocs") or []:
+        value = rec["value"] if isinstance(rec, dict) else rec.value
+        conf = rec["confidence"] if isinstance(rec, dict) else rec.confidence
+        conf_by_value[str(value).lower()] = int(conf)
+
     objects: list = [author]
     content_refs: list[str] = []
     indicator_ids: list[str] = []
@@ -118,6 +126,10 @@ def article_to_bundle(
 
     def make_indicator(pattern: str, name: str, obs) -> None:
         add(obs)
+        extra = {}
+        confidence = conf_by_value.get(str(name).lower())
+        if confidence is not None:
+            extra["confidence"] = confidence
         ind = stix2.Indicator(
             id=pycti.Indicator.generate_id(pattern),
             name=name,
@@ -125,6 +137,7 @@ def article_to_bundle(
             pattern_type="stix",
             valid_from=published,
             created_by_ref=author_ref,
+            **extra,
         )
         add(ind)
         indicator_ids.append(ind.id)
@@ -224,9 +237,7 @@ def article_to_bundle(
         value = handle.get("value", "")
         if value:
             guard(
-                lambda value=value: add(
-                    stix2.UserAccount(account_login=value)
-                )
+                lambda value=value: add(stix2.UserAccount(account_login=value))
             )
 
     # --- Vulnerabilities & TTPs -------------------------------------------
@@ -324,6 +335,10 @@ def article_to_bundle(
             )
         ]
 
+    report_extra = {}
+    if conf_by_value:
+        report_extra["confidence"] = max(conf_by_value.values())
+
     report = stix2.Report(
         id=pycti.Report.generate_id(name, published),
         name=name,
@@ -334,6 +349,7 @@ def article_to_bundle(
         external_references=ext_refs,
         created_by_ref=author_ref,
         allow_custom=True,
+        **report_extra,
     )
     objects.append(report)
 

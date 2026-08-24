@@ -118,11 +118,116 @@ def init_db(conn: psycopg.Connection) -> None:
     ALTER TABLE articles ADD COLUMN IF NOT EXISTS opencti_report_id TEXT;
 
     ALTER TABLE articles ADD COLUMN IF NOT EXISTS opencti_error TEXT;
+
+    -- Normalized IOCs: one row per unique (type, value) for cross-article
+    -- correlation; article_indicators links them to the articles that
+    -- mention them, with per-mention defang flag and confidence.
+    CREATE TABLE IF NOT EXISTS indicators (
+        id BIGSERIAL PRIMARY KEY,
+        ioc_type TEXT NOT NULL,
+        value TEXT NOT NULL,
+        first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (ioc_type, value)
+    );
+    CREATE INDEX IF NOT EXISTS idx_indicators_value ON indicators(value);
+    CREATE INDEX IF NOT EXISTS idx_indicators_type ON indicators(ioc_type);
+
+    CREATE TABLE IF NOT EXISTS article_indicators (
+        article_id BIGINT NOT NULL
+            REFERENCES articles(id) ON DELETE CASCADE,
+        indicator_id BIGINT NOT NULL
+            REFERENCES indicators(id) ON DELETE CASCADE,
+        source_id INTEGER REFERENCES sources(id) ON DELETE SET NULL,
+        defanged BOOLEAN NOT NULL DEFAULT FALSE,
+        confidence INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (article_id, indicator_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_article_indicators_indicator
+        ON article_indicators(indicator_id);
+    CREATE INDEX IF NOT EXISTS idx_article_indicators_source
+        ON article_indicators(source_id);
     """
 
     with conn.cursor() as cur:
         cur.execute(sql)
     conn.commit()
+
+
+def upsert_article_indicators(
+    conn: psycopg.Connection,
+    article_id: int,
+    source_id: int | None,
+    iocs,
+    seen_at=None,
+) -> None:
+    """Upsert extracted IOCs into the normalized indicators tables.
+
+    ``iocs`` is any iterable of records with .type/.value/.defanged/.confidence
+    (duck-typed to avoid a db->analysis import).
+    """
+    if not iocs:
+        return
+    with conn.cursor() as cur:
+        for ioc in iocs:
+            # Guard the unique btree index (~8KB row limit); an over-long
+            # value is junk anyway. Never let one bad IOC abort the batch.
+            if len(ioc.value) > 1024:
+                continue
+            cur.execute(
+                """
+                INSERT INTO indicators
+                    (ioc_type, value, first_seen_at, last_seen_at)
+                VALUES (%s, %s, COALESCE(%s, NOW()), COALESCE(%s, NOW()))
+                ON CONFLICT (ioc_type, value) DO UPDATE SET
+                    first_seen_at = LEAST(
+                        indicators.first_seen_at, EXCLUDED.first_seen_at),
+                    last_seen_at = GREATEST(
+                        indicators.last_seen_at, EXCLUDED.last_seen_at)
+                RETURNING id
+                """,
+                (ioc.type, ioc.value, seen_at, seen_at),
+            )
+            indicator_id = cur.fetchone()["id"]
+            cur.execute(
+                """
+                INSERT INTO article_indicators
+                    (article_id, indicator_id, source_id, defanged, confidence)
+                VALUES (%s, %s, %s, %s, %s)
+                ON CONFLICT (article_id, indicator_id) DO UPDATE SET
+                    defanged = EXCLUDED.defanged,
+                    confidence = EXCLUDED.confidence
+                """,
+                (
+                    article_id,
+                    indicator_id,
+                    source_id,
+                    bool(ioc.defanged),
+                    int(ioc.confidence),
+                ),
+            )
+    conn.commit()
+
+
+def get_indicator_stats(
+    conn: psycopg.Connection, ioc_type: str, value: str
+) -> dict | None:
+    """Correlation stats for one IOC: how many articles/sources cite it."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT i.first_seen_at, i.last_seen_at,
+                   COUNT(ai.article_id)              AS article_count,
+                   COUNT(DISTINCT ai.source_id)      AS source_count,
+                   COALESCE(MAX(ai.confidence), 0)   AS max_confidence
+            FROM indicators i
+            LEFT JOIN article_indicators ai ON ai.indicator_id = i.id
+            WHERE i.ioc_type = %s AND i.value = %s
+            GROUP BY i.id
+            """,
+            (ioc_type, value),
+        )
+        return cur.fetchone()
 
 
 def get_source_by_id(conn: psycopg.Connection, source_id: int) -> dict | None:

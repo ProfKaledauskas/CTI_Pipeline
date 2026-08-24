@@ -41,8 +41,9 @@ from psycopg_pool import ConnectionPool
 
 from ..analysis import (
     article_filter_reason,
-    extract_indicators,
+    extract_iocs,
     extract_outbound_links,
+    indicators_to_blob,
 )
 from ..analysis.categories import extract_categories
 from ..analysis.cyber_gate import is_cyber_relevant
@@ -77,6 +78,7 @@ from ..db import (
     mark_endpoint_error,
     mark_endpoint_success,
     upsert_article,
+    upsert_article_indicators,
     upsert_endpoint,
     upsert_source,
 )
@@ -604,7 +606,7 @@ def _enrich_batch(
                     len(html or ""),
                 )
 
-            indicators = extract_indicators(text, source_domain=source_domain)
+            iocs = extract_iocs(text, source_domain=source_domain)
             outbound_links = extract_outbound_links(html, article["url"])
             content_hash = sha256_text(text)
 
@@ -666,11 +668,22 @@ def _enrich_batch(
                     published_at=resolved_date,
                     article_text=text,
                     content_hash=content_hash,
-                    indicators_json=json_dump(indicators),
+                    indicators_json=json_dump(indicators_to_blob(iocs)),
                     outbound_links_json=json_dump(outbound_links),
                 )
+                # Normalized IOCs for cross-article correlation / confidence.
+                upsert_article_indicators(
+                    conn,
+                    article["id"],
+                    article.get("source_id"),
+                    iocs,
+                    seen_at=resolved_date,
+                )
             logger.info(
-                "Enriched id=%s links=%s", article["id"], len(outbound_links)
+                "Enriched id=%s iocs=%s links=%s",
+                article["id"],
+                len(iocs),
+                len(outbound_links),
             )
             processed += 1
 

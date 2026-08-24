@@ -1,11 +1,15 @@
 import logging
 import re
+from pathlib import Path
 
 from ..config import (
+    AMBIGUOUS_ALIASES_FILE,
+    MIN_ALIAS_LENGTH,
     MITRE_BUNDLE_MAX_AGE_DAYS,
     MITRE_BUNDLE_PATH,
     MITRE_BUNDLE_URL,
 )
+from ..utils import load_nonempty_lines
 from .mitre_loader import build_apt_groups
 
 logger = logging.getLogger(__name__)
@@ -834,8 +838,34 @@ _COUNTRY_PATTERNS: dict[str, re.Pattern] = {
     country: _build_pattern(terms) for country, terms in COUNTRY_TERMS.items()
 }
 
+
+def _load_ambiguous_aliases() -> frozenset[str]:
+    path = Path(AMBIGUOUS_ALIASES_FILE)
+    if not path.exists():
+        return frozenset()
+    return frozenset(t.strip().lower() for t in load_nonempty_lines(path))
+
+
+_AMBIGUOUS_ALIASES = _load_ambiguous_aliases()
+
+
+def _match_terms(group: str, aliases: list[str]) -> list[str]:
+    """Aliases to actually match on: drop ambiguous common-words and very
+    short tokens, but always keep the canonical group name so it still hits."""
+    kept = [
+        alias
+        for alias in aliases
+        if alias.lower() not in _AMBIGUOUS_ALIASES
+        and len(alias.strip()) >= MIN_ALIAS_LENGTH
+    ]
+    if group not in kept:
+        kept.append(group)
+    return kept
+
+
 _GROUP_PATTERNS: dict[str, re.Pattern] = {
-    group: _build_pattern(aliases) for group, aliases in APT_GROUPS.items()
+    group: _build_pattern(_match_terms(group, aliases))
+    for group, aliases in APT_GROUPS.items()
 }
 
 

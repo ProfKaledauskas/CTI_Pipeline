@@ -107,6 +107,16 @@ ALLOWLIST_DOMAINS_FILE = Path(
         str(BASE_DIR / "Resources" / "allowlist_domains.txt"),
     )
 )
+# Actor aliases that are also common words/products (chromium, cobalt, ...);
+# dropped from group matching to cut false positives. Min alias length also
+# guards against short/ambiguous tokens.
+AMBIGUOUS_ALIASES_FILE = Path(
+    os.getenv(
+        "INTEL_AMBIGUOUS_ALIASES_FILE",
+        str(BASE_DIR / "Resources" / "ambiguous_aliases.txt"),
+    )
+)
+MIN_ALIAS_LENGTH = int(os.getenv("INTEL_MIN_ALIAS_LENGTH", "4"))
 
 FEED_FETCH_INTERVAL_SECONDS = 1800
 SITEMAP_FETCH_INTERVAL_SECONDS = 21600
