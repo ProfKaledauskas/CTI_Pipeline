@@ -5,9 +5,10 @@ Standby for requests that defeat the plain HTTP client:
 * Article pages — WAF 403s, anti-bot challenge pages served with HTTP 200,
   and client-side-rendered pages that extract to (near-)empty text.
   Fetched with ``get_text`` (fully rendered DOM).
-* Feed endpoints — 403/429 bot-walls on RSS/Atom URLs. Fetched with
-  ``get_bytes`` (raw response body, so feedparser sees real XML, not the
-  browser's XML-viewer wrapper).
+* Feed endpoints — 403/429 bot-walls, challenge pages, and recoverable
+  TLS/connection failures on RSS/Atom URLs. Fetched with ``get_bytes``
+  (raw response body, so feedparser sees real XML, not the browser's
+  XML-viewer wrapper).
 """
 
 import logging
@@ -193,22 +194,25 @@ class BrowserFetcher:
             context.close()
 
     def _fetch_bytes(self, url: str) -> bytes:
-        # Feeds want the raw XML bytes, not a rendered DOM. We still open a
-        # real page first so any JS/WAF challenge gets solved and its
-        # clearance cookie lands in the context; then we read raw bytes.
-        context = self._ensure_browser().new_context()
+        # Feeds want the raw XML bytes, not a rendered DOM. We open a real
+        # page first so any JS/WAF challenge gets solved and its clearance
+        # cookie lands in the context, then fetch the feed itself with an
+        # XML-preferring Accept header (a browser's default text/html Accept
+        # makes content-negotiating servers return HTML instead of the feed).
+        # ignore_https_errors: this path is the fallback for feeds that
+        # already failed strict TLS (e.g. a server with a broken cert chain),
+        # so tolerating cert errors here is the point, not a regression.
+        context = self._ensure_browser().new_context(ignore_https_errors=True)
         try:
             page = context.new_page()
             try:
-                response = page.goto(
+                page.goto(
                     url,
                     timeout=self._timeout_ms,
                     wait_until="domcontentloaded",
                 )
             except Exception:
-                # e.g. a feed the browser tries to download rather than
-                # render — fall through to a direct context request.
-                response = None
+                pass  # download/nav error — cookies may still be set
 
             try:
                 landing = page.content()
@@ -225,16 +229,19 @@ class BrowserFetcher:
                         break
                 if looks_like_challenge(landing):
                     raise RuntimeError(f"Challenge page not cleared for {url}")
-                response = None  # re-fetch raw bytes now that we're cleared
-
-            if response is not None:
-                body = response.body()
-                if body:
-                    return body
 
             # Raw request inside the browser context: reuses the clearance
             # cookies and browser fingerprint, returns the unrendered body.
-            api = context.request.get(url, timeout=self._timeout_ms)
+            api = context.request.get(
+                url,
+                headers={
+                    "Accept": (
+                        "application/rss+xml, application/atom+xml, "
+                        "application/xml;q=0.9, text/xml;q=0.8, */*;q=0.5"
+                    )
+                },
+                timeout=self._timeout_ms,
+            )
             return api.body()
         finally:
             context.close()

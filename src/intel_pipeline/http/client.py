@@ -25,6 +25,22 @@ class HttpError(RuntimeError):
         self.url = url
 
 
+class NetworkError(RuntimeError):
+    """A transport-level failure with no HTTP response (DNS, TLS, connection
+    reset, timeout). ``curl_code`` is the libcurl error number when known, so
+    callers can escalate the browser-recoverable ones (TLS/connection) while
+    leaving the hopeless ones (DNS) to fail.
+    """
+
+    def __init__(
+        self, url: str, curl_code: int | None = None, original=None
+    ) -> None:
+        super().__init__(f"Network error for {url}: {original}")
+        self.url = url
+        self.curl_code = curl_code
+        self.original = original
+
+
 class HttpClient:
     """Thread-safe HTTP client. Each thread gets its own curl Session."""
 
@@ -73,7 +89,9 @@ class HttpClient:
                     )
                     time.sleep(delay)
                     continue
-                raise
+                raise NetworkError(
+                    url, curl_code=getattr(exc, "code", None), original=exc
+                ) from exc
 
             status = response.status_code
 

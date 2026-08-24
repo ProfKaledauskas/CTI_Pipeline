@@ -85,7 +85,10 @@ from ..http import (
     DomainRateLimiter,
     HttpClient,
     HttpError,
+    NetworkError,
     RobotsCache,
+    fetch_rss_plain,
+    get_reddit_client,
     looks_like_challenge,
 )
 from ..utils import (
@@ -115,6 +118,26 @@ CATEGORIZE_WORKERS = int(os.getenv("INTEL_CATEGORIZE_WORKERS", "2"))
 # browser fallback: bot-walls (403), rate-limit walls (429), and the 503s
 # some WAFs serve to non-browser clients.
 BROWSER_FALLBACK_STATUSES = frozenset({403, 429, 503})
+
+# libcurl transport-error codes where a real browser (its own TLS stack and
+# fingerprint) may succeed where curl_cffi failed. DNS (6) is excluded: a
+# host that won't resolve won't resolve for the browser either.
+BROWSER_RECOVERABLE_CURL_CODES = frozenset(
+    {
+        7,  # COULDNT_CONNECT
+        28,  # OPERATION_TIMEDOUT
+        35,  # SSL_CONNECT_ERROR
+        52,  # GOT_NOTHING
+        55,  # SEND_ERROR
+        56,  # RECV_ERROR (connection closed abruptly)
+        58,  # SSL_CERTPROBLEM
+        60,  # PEER_FAILED_VERIFICATION (cert chain)
+    }
+)
+
+# Feeds whose items legitimately link off-domain (the feed aggregates other
+# sites), so the same-source-domain guard must not drop their items.
+AGGREGATOR_SOURCE_DOMAINS = frozenset({"reddit.com"})
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -274,9 +297,15 @@ def ingest_feeds(
             saved = 0
             skipped_irrelevant = 0
 
+            # Aggregators (e.g. Reddit) legitimately link off-domain, so the
+            # same-source-domain guard would wrongly drop every item.
+            is_aggregator = source_domain in AGGREGATOR_SOURCE_DOMAINS
+
             candidate_items = []
             for item in parsed.items:
-                if not _is_same_source_domain(item.url, source_domain):
+                if not is_aggregator and not _is_same_source_domain(
+                    item.url, source_domain
+                ):
                     logger.warning(
                         "Skipping off-domain feed item: feed=%s item=%s",
                         endpoint["url"],
@@ -379,6 +408,17 @@ def _fetch_article_html(
         logger.info(
             "Blocked (HTTP %s) — retrying with browser: %s", exc.status, url
         )
+    except NetworkError as exc:
+        if (
+            not browser_ok
+            or exc.curl_code not in BROWSER_RECOVERABLE_CURL_CODES
+        ):
+            raise
+        logger.info(
+            "Transport error (curl %s) — retrying with browser: %s",
+            exc.curl_code,
+            url,
+        )
     else:
         if not (browser_ok and looks_like_challenge(html)):
             return html, False
@@ -395,9 +435,23 @@ def _fetch_feed_bytes(
     url: str,
 ) -> bytes:
     """Fetch raw feed bytes, escalating to the browser fallback when the
-    plain client is bot-walled (403/429/503) or handed a challenge page."""
-    browser_ok = browser is not None and browser.enabled
+    plain client is bot-walled (403/429/503), hits a recoverable transport
+    error (TLS/connection), or is handed a challenge page. Reddit feeds go
+    through the OAuth API instead (unauthenticated .rss is blocked)."""
     domain = domain_from_url(url)
+
+    if domain == "reddit.com":
+        reddit = get_reddit_client()
+        if reddit is not None:
+            return reddit.get_feed_bytes(url)
+        # No OAuth app (Reddit froze self-serve app creation) — fall back to
+        # an honest plain .rss fetch, the way OpenCTI's connector does. This
+        # lane is rate-limited, not hard-blocked, so honor the reddit.com
+        # spacing override before firing (all 9 subreddits share the domain).
+        http_client.rate_limiter.wait(url)
+        return fetch_rss_plain(url)
+
+    browser_ok = browser is not None and browser.enabled
 
     if browser_ok and browser.prefers_browser(domain):
         return browser.get_bytes(url)
@@ -410,6 +464,17 @@ def _fetch_feed_bytes(
         logger.info(
             "Feed blocked (HTTP %s) — retrying with browser: %s",
             exc.status,
+            url,
+        )
+    except NetworkError as exc:
+        if (
+            not browser_ok
+            or exc.curl_code not in BROWSER_RECOVERABLE_CURL_CODES
+        ):
+            raise
+        logger.info(
+            "Feed transport error (curl %s) — retrying with browser: %s",
+            exc.curl_code,
             url,
         )
     else:

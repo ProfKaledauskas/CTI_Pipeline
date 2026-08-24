@@ -215,8 +215,8 @@ https://www.zetter-zeroday.com/feed
 https://www.zscaler.com/blogs/feeds/security-research
 https://zaufanatrzeciastrona.pl/feed/
 
-# EU institutional feeds. europol verified working. ec.europa.eu closes the
-# connection from this host (curl 56) even off-VPN — keep but watch for errors.
+# EU institutional feeds. europol works over plain curl; ec.europa.eu resets
+# the curl connection (curl 56) but is recovered by the browser fallback.
 https://ec.europa.eu/commission/presscorner/api/rss?language=en
 https://www.europol.europa.eu/rss.xml
 
@@ -232,3 +232,37 @@ https://thisweekin4n6.com/feed/
 https://kam.lt/feed/
 https://news.err.ee/rss/politics
 https://www.ipn.md/en/rss
+
+# Added 2026-08-20 (batch 5). Distinct content sections of sources already
+# listed (Guardian data-computer-security vs cybercrime; UpGuard news vs breaches).
+https://www.theguardian.com/technology/data-computer-security/rss
+https://www.upguard.com/news/rss.xml
+
+# Added 2026-08-20 (batch 6). Reddit subreddits — fetched via an honest plain
+# .rss request (browser impersonation gets 403; honest UA works, throttled),
+# rewritten to the external article each post links to (self/media posts
+# skipped). reddit.com=30 spacing + soft-skip on throttle. If an OAuth app is
+# ever approved, INTEL_REDDIT_CLIENT_ID/SECRET upgrade it automatically.
+https://www.reddit.com/r/cybersecurity/new/.rss
+https://www.reddit.com/r/netsec/new/.rss
+https://www.reddit.com/r/threatintel/new/.rss
+https://www.reddit.com/r/Information_Security/new/.rss
+https://www.reddit.com/r/Intelligence/new/.rss
+https://www.reddit.com/r/geopolitics/new/.rss
+https://www.reddit.com/r/infosecurity/new/.rss
+
+# Added 2026-08-20 (batch 7). Cyber sources surfaced by mining the Reddit
+# subreddit link posts (watchTowr Labs, Endor, elttam, etc.), validated live.
+https://elttam.com/blog/rss.xml
+https://endorlabs.com/blog/rss.xml
+https://icbrief.org/feed.xml
+https://labs.watchtowr.com/rss/
+https://prophetsecurity.ai/blog/rss.xml
+https://ransomnews.com/feed/
+https://www.inversecos.com/feeds/posts/default
+
+# Added 2026-08-20 (batch 7b). Reddit-mined cyber sources, feed URLs
+# supplied manually; validated live.
+https://accesscyber.co/blog?format=rss
+https://projectblack.io/blog/rss/
+https://bitbison.io/blog/feed.xml

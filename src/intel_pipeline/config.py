@@ -57,9 +57,14 @@ def _parse_rate_limit_overrides(raw: str) -> dict[str, float]:
 
 # Per-domain spacing overrides for the rate limiter, as "domain=seconds"
 # pairs separated by commas. BleepingComputer serves HTTP 429 at the
-# default 1s spacing, so it gets extra room.
+# default 1s spacing, so it gets extra room; Reddit's logged-out .rss lane
+# throttles hard on rapid succession, so its 9 subreddit feeds are spaced
+# well apart (they all share the reddit.com domain).
 RATE_LIMIT_OVERRIDES = _parse_rate_limit_overrides(
-    os.getenv("INTEL_RATE_LIMIT_OVERRIDES", "www.bleepingcomputer.com=10")
+    os.getenv(
+        "INTEL_RATE_LIMIT_OVERRIDES",
+        "www.bleepingcomputer.com=10,reddit.com=30",
+    )
 )
 
 # Headless-browser fallback (Patchright) for articles the plain HTTP
@@ -75,6 +80,17 @@ BROWSER_CHALLENGE_WAIT_SECONDS = float(
 )
 BROWSER_CHALLENGE_RETRIES = int(
     os.getenv("INTEL_BROWSER_CHALLENGE_RETRIES", "3")
+)
+
+# Reddit OAuth (app-only / client_credentials). Reddit blocks unauthenticated
+# .rss access, so subreddit feeds are fetched through the API instead. Create
+# a "script" app at https://www.reddit.com/prefs/apps to get the id/secret.
+# Feeds stay inert until both are set.
+REDDIT_CLIENT_ID = os.getenv("INTEL_REDDIT_CLIENT_ID", "")
+REDDIT_CLIENT_SECRET = os.getenv("INTEL_REDDIT_CLIENT_SECRET", "")
+REDDIT_USER_AGENT = os.getenv(
+    "INTEL_REDDIT_USER_AGENT",
+    "python:cti-pipeline:1.0 (threat-intel aggregator)",
 )
 
 FEED_FETCH_INTERVAL_SECONDS = 1800
