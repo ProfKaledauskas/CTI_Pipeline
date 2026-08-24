@@ -761,6 +761,60 @@ def _load_apt_groups() -> dict[str, list[str]]:
 
 APT_GROUPS: dict[str, list[str]] = _load_apt_groups()
 
+
+_ALIAS_OVERLAP_THRESHOLD = 2
+
+
+def _build_canonical_map(groups: dict[str, list[str]]) -> dict[str, str]:
+    """Collapse duplicate group entries into one canonical name.
+
+    The fallback dict and the ATT&CK bundle sometimes carry the same actor
+    under two names ("Sandworm" vs "Sandworm Team"). They rarely list each
+    other's name, but they share distinctive aliases (electrum, iridium), so
+    two entries sharing >= _ALIAS_OVERLAP_THRESHOLD aliases are treated as the
+    same actor and the sparser one collapses into the richer.
+    """
+    from collections import defaultdict
+
+    alias_sets = {g: {a.lower() for a in al} for g, al in groups.items()}
+    alias_index: dict[str, set[str]] = defaultdict(set)
+    for group, aliases in alias_sets.items():
+        for alias in aliases:
+            alias_index[alias].add(group)
+
+    canonical: dict[str, str] = {}
+    # Richest entries first, so they win as the canonical name.
+    by_richness = sorted(
+        groups, key=lambda g: len(alias_sets[g]), reverse=True
+    )
+    for group in by_richness:
+        if group in canonical:
+            continue
+        shared: dict[str, int] = defaultdict(int)
+        for alias in alias_sets[group]:
+            for other in alias_index[alias]:
+                if other != group:
+                    shared[other] += 1
+        for other, count in shared.items():
+            if (
+                other not in canonical
+                and count >= _ALIAS_OVERLAP_THRESHOLD
+                and len(alias_sets[other]) <= len(alias_sets[group])
+            ):
+                canonical[other] = group
+
+    def resolve(name: str) -> str:
+        seen: set[str] = set()
+        while name in canonical and name not in seen:
+            seen.add(name)
+            name = canonical[name]
+        return name
+
+    return {name: resolve(name) for name in canonical}
+
+
+_GROUP_CANONICAL: dict[str, str] = _build_canonical_map(APT_GROUPS)
+
 # ── Matching engine ──────────────────────────────────────────────────────────
 
 
@@ -803,10 +857,10 @@ def extract_categories(
         if pat.search(corpus):
             sectors.append(sector)
 
-    groups: list[str] = []
+    groups: set[str] = set()
     for group, pat in _GROUP_PATTERNS.items():
         if pat.search(corpus):
-            groups.append(group)
+            groups.add(_GROUP_CANONICAL.get(group, group))
 
     return {
         "countries": sorted(countries),

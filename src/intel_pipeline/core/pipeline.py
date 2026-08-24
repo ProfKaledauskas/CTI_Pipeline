@@ -604,7 +604,7 @@ def _enrich_batch(
                     len(html or ""),
                 )
 
-            indicators = extract_indicators(text)
+            indicators = extract_indicators(text, source_domain=source_domain)
             outbound_links = extract_outbound_links(html, article["url"])
             content_hash = sha256_text(text)
 

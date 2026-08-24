@@ -93,6 +93,21 @@ REDDIT_USER_AGENT = os.getenv(
     "python:cti-pipeline:1.0 (threat-intel aggregator)",
 )
 
+# IOC extraction (iocsearcher). Social-media handles (Twitter/GitHub/etc.)
+# are extracted but off by default — they are noise for most CTI. Flip on to
+# emit them as observables (e.g. for actor profiling).
+INDICATOR_SOCIAL_HANDLES = (
+    os.getenv("INTEL_INDICATOR_SOCIAL_HANDLES", "0") == "1"
+)
+# Benign domains/emails to drop from extracted IOCs (a domain that is a cited
+# source, not an indicator). Merged at runtime with the tracked feed domains.
+ALLOWLIST_DOMAINS_FILE = Path(
+    os.getenv(
+        "INTEL_ALLOWLIST_DOMAINS_FILE",
+        str(BASE_DIR / "Resources" / "allowlist_domains.txt"),
+    )
+)
+
 FEED_FETCH_INTERVAL_SECONDS = 1800
 SITEMAP_FETCH_INTERVAL_SECONDS = 21600
 SITEMAP_DISCOVERY_INTERVAL_SECONDS = 86400

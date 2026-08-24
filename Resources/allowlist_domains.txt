@@ -1,0 +1,88 @@
+# Benign domains dropped from extracted IOCs — cited/legitimate infra, not
+# indicators. Merged at runtime with every domain in working_sources.txt
+# (tracked sources are citations, not IOCs). Subdomains match automatically.
+# One domain per line; comments start with #.
+
+# Search / platforms / social
+google.com
+googleapis.com
+gstatic.com
+googleusercontent.com
+youtube.com
+youtu.be
+microsoft.com
+apple.com
+amazon.com
+amazonaws.com
+cloudfront.net
+akamai.com
+akamaihd.net
+fastly.net
+cloudflare.com
+facebook.com
+fbcdn.net
+instagram.com
+linkedin.com
+twitter.com
+x.com
+t.co
+reddit.com
+redd.it
+pinterest.com
+tiktok.com
+telegram.org
+t.me
+discord.com
+discord.gg
+whatsapp.com
+
+# Dev / code / package infra
+github.com
+githubusercontent.com
+githubassets.com
+gitlab.com
+bitbucket.org
+gist.github.com
+npmjs.com
+pypi.org
+readthedocs.io
+stackoverflow.com
+gravatar.com
+
+# Reference / standards / CTI infra
+wikipedia.org
+wikimedia.org
+mitre.org
+attack.mitre.org
+cve.org
+cve.mitre.org
+nvd.nist.gov
+nist.gov
+first.org
+cisa.gov
+archive.org
+web.archive.org
+doi.org
+w3.org
+schema.org
+creativecommons.org
+mozilla.org
+iana.org
+ietf.org
+
+# Publishing / CDN / analytics commonly embedded in article HTML
+wordpress.com
+wp.com
+gravatar.com
+medium.com
+substack.com
+feedburner.com
+bit.ly
+tinyurl.com
+ow.ly
+buff.ly
+paypal.com
+gstatic.com
+googletagmanager.com
+google-analytics.com
+doubleclick.net
