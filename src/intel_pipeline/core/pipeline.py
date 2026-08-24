@@ -47,17 +47,23 @@ from ..analysis import (
 )
 from ..analysis.categories import extract_categories
 from ..analysis.cyber_gate import is_cyber_relevant
+from ..collectors import build_collectors, collect_all
 from ..config import (
     CATEGORIZE_LIMIT_PER_RUN,
+    CVE_ENRICH_ENABLED,
     DATABASE_DSN,
     ENRICH_LIMIT_PER_RUN,
     FEED_FETCH_INTERVAL_SECONDS,
     FEED_FILE,
     IMPERSONATE,
+    IOC_FEED_INTERVAL_SECONDS,
+    IOC_FEEDS_ENABLED,
     MIN_ARTICLE_LENGTH,
     MIN_SECONDS_BETWEEN_REQUESTS_PER_DOMAIN,
+    NEAR_DUP_ENABLED,
     RATE_LIMIT_OVERRIDES,
     REQUEST_TIMEOUT,
+    SIMHASH_MAX_DISTANCE,
     STIX_EXPORT_BATCH,
     STIX_EXPORT_INTERVAL_SECONDS,
     STIX_EXPORT_MODE,
@@ -65,6 +71,8 @@ from ..config import (
 )
 from ..db import (
     find_duplicate_primary,
+    find_near_duplicate_candidates,
+    get_article_cve_values,
     get_articles_by_urls_batch,
     get_connection,
     get_counts,
@@ -86,6 +94,7 @@ from ..db import (
     upsert_endpoint,
     upsert_source,
 )
+from ..enrichment import enrich_cves
 from ..export import build_exporter, export_pending
 from ..http import (
     BrowserFetcher,
@@ -99,13 +108,17 @@ from ..http import (
     looks_like_challenge,
 )
 from ..utils import (
+    bands_to_simhash,
     base_url_from_url,
     domain_from_url,
+    hamming_distance,
     json_dump,
     json_load_list,
     load_nonempty_lines,
     normalize_url,
     sha256_text,
+    simhash,
+    simhash_bands,
 )
 from .articles import extract_article
 from .feeds import parse_feed
@@ -495,6 +508,29 @@ def _fetch_feed_bytes(
     return content
 
 
+def _find_near_duplicate(conn, fingerprint, bands, article_id, cve_values):
+    """Canonical id of a near-duplicate article, or None. CVE-aware: two
+    articles citing disjoint CVEs are kept separate even if their text is
+    similar (different advisories, similarly worded)."""
+    for cand in find_near_duplicate_candidates(conn, bands, article_id):
+        if any(cand[f"simhash_b{i}"] is None for i in range(4)):
+            continue
+        cand_fp = bands_to_simhash(
+            cand["simhash_b0"],
+            cand["simhash_b1"],
+            cand["simhash_b2"],
+            cand["simhash_b3"],
+        )
+        if hamming_distance(fingerprint, cand_fp) > SIMHASH_MAX_DISTANCE:
+            continue
+        if cve_values:
+            cand_cves = get_article_cve_values(conn, cand["id"])
+            if cand_cves and not (cve_values & cand_cves):
+                continue
+        return cand["id"]
+    return None
+
+
 def _enrich_batch(
     pool,
     http_client: HttpClient,
@@ -614,11 +650,21 @@ def _enrich_batch(
             iocs = extract_iocs(text, source_domain=source_domain)
             outbound_links = extract_outbound_links(html, article["url"])
             content_hash = sha256_text(text)
+            fingerprint = simhash(text) if NEAR_DUP_ENABLED else 0
+            bands = simhash_bands(fingerprint) if NEAR_DUP_ENABLED else None
 
             with pool.connection() as conn:
                 primary = find_duplicate_primary(
                     conn, content_hash, article["id"]
                 )
+                # Fuzzy near-duplicate: the same story reworded across sources.
+                if primary is None and NEAR_DUP_ENABLED:
+                    cve_values = {i.value for i in iocs if i.type == "cve"}
+                    near_id = _find_near_duplicate(
+                        conn, fingerprint, bands, article["id"], cve_values
+                    )
+                    if near_id is not None:
+                        primary = {"id": near_id}
             if primary:
                 with pool.connection() as conn:
                     mark_article_duplicate(
@@ -675,6 +721,7 @@ def _enrich_batch(
                     content_hash=content_hash,
                     indicators_json=json_dump(indicators_to_blob(iocs)),
                     outbound_links_json=json_dump(outbound_links),
+                    simhash_bands=bands,
                 )
                 # Normalized IOCs for cross-article correlation / confidence.
                 upsert_article_indicators(
@@ -850,6 +897,29 @@ def _worker_loop(
     logger.info("%s stopped", name)
 
 
+def _ioc_feed_loop(pool, stop_event, interval: int) -> None:
+    """Poll structured IOC feeds (CISA KEV, abuse.ch, ...) on a fixed interval,
+    writing their pre-typed indicators straight into the indicators tables."""
+    collectors = build_collectors()
+    logger.info("IOC feed loop started (%s collectors)", len(collectors))
+    last_run = 0.0
+    while not stop_event.is_set():
+        if last_run == 0.0 or time.monotonic() - last_run >= interval:
+            try:
+                total = collect_all(pool, collectors)
+                logger.info("IOC feeds: %s indicators this cycle", total)
+            except Exception:
+                logger.exception("IOC feed loop error")
+            if CVE_ENRICH_ENABLED:
+                try:
+                    enrich_cves(pool)
+                except Exception:
+                    logger.exception("CVE enrichment error")
+            last_run = time.monotonic()
+        stop_event.wait(min(30, interval))
+    logger.info("IOC feed loop stopped")
+
+
 # ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
@@ -933,6 +1003,17 @@ def run_pipeline(
                 browser,
             ),
             name="gather",
+            daemon=True,
+        )
+        t.start()
+        threads.append(t)
+
+    # --- Structured IOC feed collector thread ---
+    if run_ingest and IOC_FEEDS_ENABLED:
+        t = threading.Thread(
+            target=_ioc_feed_loop,
+            args=(pool, stop_event, IOC_FEED_INTERVAL_SECONDS),
+            name="ioc-feeds",
             daemon=True,
         )
         t.start()

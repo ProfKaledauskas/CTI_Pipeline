@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+import re
 from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
@@ -207,6 +208,57 @@ def is_probably_content_url(url: str) -> bool:
 
 def sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", errors="ignore")).hexdigest()
+
+
+_WORD_RE = re.compile(r"\w+")
+
+
+def simhash(text: str, ngram: int = 3) -> int:
+    """64-bit SimHash of the text's word-shingles. Near-duplicate texts have
+    fingerprints a few bits apart (small Hamming distance)."""
+    tokens = _WORD_RE.findall(text.lower())
+    if len(tokens) >= ngram:
+        shingles = [
+            " ".join(tokens[i : i + ngram])
+            for i in range(len(tokens) - ngram + 1)
+        ]
+    else:
+        shingles = tokens
+    if not shingles:
+        return 0
+    bits = [0] * 64
+    for shingle in shingles:
+        digest = hashlib.blake2b(
+            shingle.encode("utf-8"), digest_size=8
+        ).digest()
+        h = int.from_bytes(digest, "big")
+        for i in range(64):
+            bits[i] += 1 if (h >> i) & 1 else -1
+    fingerprint = 0
+    for i in range(64):
+        if bits[i] > 0:
+            fingerprint |= 1 << i
+    return fingerprint
+
+
+def simhash_bands(fingerprint: int) -> tuple[int, int, int, int]:
+    """Split a 64-bit SimHash into four 16-bit bands. For a Hamming distance
+    <= 3, near-duplicates share at least one band (pigeonhole), so band
+    equality is a cheap indexed candidate filter."""
+    return (
+        fingerprint & 0xFFFF,
+        (fingerprint >> 16) & 0xFFFF,
+        (fingerprint >> 32) & 0xFFFF,
+        (fingerprint >> 48) & 0xFFFF,
+    )
+
+
+def bands_to_simhash(b0: int, b1: int, b2: int, b3: int) -> int:
+    return b0 | (b1 << 16) | (b2 << 32) | (b3 << 48)
+
+
+def hamming_distance(a: int, b: int) -> int:
+    return (a ^ b).bit_count()
 
 
 def json_dump(value: object) -> str:

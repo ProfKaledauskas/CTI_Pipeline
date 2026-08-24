@@ -119,6 +119,21 @@ def init_db(conn: psycopg.Connection) -> None:
 
     ALTER TABLE articles ADD COLUMN IF NOT EXISTS opencti_error TEXT;
 
+    -- SimHash bands for fuzzy near-duplicate detection (each 16 bits of the
+    -- 64-bit fingerprint); band equality is the indexed candidate filter.
+    ALTER TABLE articles ADD COLUMN IF NOT EXISTS simhash_b0 INTEGER;
+    ALTER TABLE articles ADD COLUMN IF NOT EXISTS simhash_b1 INTEGER;
+    ALTER TABLE articles ADD COLUMN IF NOT EXISTS simhash_b2 INTEGER;
+    ALTER TABLE articles ADD COLUMN IF NOT EXISTS simhash_b3 INTEGER;
+    CREATE INDEX IF NOT EXISTS idx_articles_simhash_b0
+        ON articles(simhash_b0) WHERE simhash_b0 IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_articles_simhash_b1
+        ON articles(simhash_b1) WHERE simhash_b1 IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_articles_simhash_b2
+        ON articles(simhash_b2) WHERE simhash_b2 IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_articles_simhash_b3
+        ON articles(simhash_b3) WHERE simhash_b3 IS NOT NULL;
+
     -- Normalized IOCs: one row per unique (type, value) for cross-article
     -- correlation; article_indicators links them to the articles that
     -- mention them, with per-mention defang flag and confidence.
@@ -147,6 +162,36 @@ def init_db(conn: psycopg.Connection) -> None:
         ON article_indicators(indicator_id);
     CREATE INDEX IF NOT EXISTS idx_article_indicators_source
         ON article_indicators(source_id);
+
+    -- Provenance for IOCs that came from a structured threat feed (ThreatFox,
+    -- CISA KEV, ...) rather than an article: carries the feed's own labels.
+    CREATE TABLE IF NOT EXISTS feed_indicators (
+        indicator_id BIGINT NOT NULL
+            REFERENCES indicators(id) ON DELETE CASCADE,
+        feed_name TEXT NOT NULL,
+        malware TEXT,
+        threat_type TEXT,
+        confidence INTEGER NOT NULL DEFAULT 75,
+        reference TEXT,
+        tags_json TEXT,
+        first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (indicator_id, feed_name)
+    );
+    CREATE INDEX IF NOT EXISTS idx_feed_indicators_feed
+        ON feed_indicators(feed_name);
+
+    -- Enrichment for CVE indicators: EPSS exploit probability, CVSS severity,
+    -- and known-exploited (CISA KEV) flag. Keyed by CVE id.
+    CREATE TABLE IF NOT EXISTS cve_enrichment (
+        cve TEXT PRIMARY KEY,
+        epss REAL,
+        epss_percentile REAL,
+        cvss_score REAL,
+        cvss_severity TEXT,
+        in_kev BOOLEAN NOT NULL DEFAULT FALSE,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
     """
 
     with conn.cursor() as cur:
@@ -207,6 +252,148 @@ def upsert_article_indicators(
                 ),
             )
     conn.commit()
+
+
+def upsert_feed_indicators(
+    conn: psycopg.Connection, feed_name: str, iocs
+) -> int:
+    """Upsert structured-feed IOCs into indicators + feed_indicators.
+
+    ``iocs`` is any iterable of records with .type/.value and optional
+    .malware/.threat_type/.confidence/.reference/.tags/.first_seen.
+    Returns the number of IOCs written.
+    """
+    import json as _json
+
+    written = 0
+    with conn.cursor() as cur:
+        for ioc in iocs:
+            if not ioc.value or len(ioc.value) > 1024:
+                continue
+            seen = getattr(ioc, "first_seen", None)
+            cur.execute(
+                """
+                INSERT INTO indicators
+                    (ioc_type, value, first_seen_at, last_seen_at)
+                VALUES (%s, %s, COALESCE(%s, NOW()), NOW())
+                ON CONFLICT (ioc_type, value) DO UPDATE SET
+                    first_seen_at = LEAST(
+                        indicators.first_seen_at, EXCLUDED.first_seen_at),
+                    last_seen_at = NOW()
+                RETURNING id
+                """,
+                (ioc.type, ioc.value, seen),
+            )
+            indicator_id = cur.fetchone()["id"]
+            tags = getattr(ioc, "tags", None)
+            cur.execute(
+                """
+                INSERT INTO feed_indicators (indicator_id, feed_name, malware,
+                    threat_type, confidence, reference, tags_json,
+                    first_seen_at, last_seen_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, COALESCE(%s, NOW()), NOW())
+                ON CONFLICT (indicator_id, feed_name) DO UPDATE SET
+                    malware = EXCLUDED.malware,
+                    threat_type = EXCLUDED.threat_type,
+                    confidence = EXCLUDED.confidence,
+                    reference = EXCLUDED.reference,
+                    tags_json = EXCLUDED.tags_json,
+                    last_seen_at = NOW()
+                """,
+                (
+                    indicator_id,
+                    feed_name,
+                    getattr(ioc, "malware", None),
+                    getattr(ioc, "threat_type", None),
+                    int(getattr(ioc, "confidence", 75) or 75),
+                    getattr(ioc, "reference", None),
+                    _json.dumps(tags) if tags else None,
+                    seen,
+                ),
+            )
+            written += 1
+    conn.commit()
+    return written
+
+
+def get_cves_needing_enrichment(
+    conn: psycopg.Connection, max_age_days: int, limit: int
+) -> list[str]:
+    """Distinct CVE indicators with no/stale enrichment."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT DISTINCT i.value
+            FROM indicators i
+            LEFT JOIN cve_enrichment e ON e.cve = i.value
+            WHERE i.ioc_type = 'cve'
+              AND (
+                e.cve IS NULL
+                OR e.updated_at < NOW() - (%s || ' days')::interval
+              )
+            ORDER BY i.value
+            LIMIT %s
+            """,
+            (str(max_age_days), limit),
+        )
+        return [r["value"] for r in cur.fetchall()]
+
+
+def cves_in_kev(conn: psycopg.Connection, cves: list[str]) -> set[str]:
+    """Subset of ``cves`` flagged known-exploited by the CISA KEV feed."""
+    if not cves:
+        return set()
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT DISTINCT i.value
+            FROM indicators i
+            JOIN feed_indicators f
+              ON f.indicator_id = i.id AND f.feed_name = 'cisa-kev'
+            WHERE i.ioc_type = 'cve' AND i.value = ANY(%s)
+            """,
+            (cves,),
+        )
+        return {r["value"] for r in cur.fetchall()}
+
+
+def upsert_cve_enrichment(
+    conn: psycopg.Connection, records: list[dict]
+) -> int:
+    """Upsert CVE enrichment rows (keys: cve, epss, epss_percentile,
+    cvss_score, cvss_severity, in_kev)."""
+    if not records:
+        return 0
+    with conn.cursor() as cur:
+        for r in records:
+            cur.execute(
+                """
+                INSERT INTO cve_enrichment (cve, epss, epss_percentile,
+                    cvss_score, cvss_severity, in_kev, updated_at)
+                VALUES (%s, %s, %s, %s, %s, %s, NOW())
+                ON CONFLICT (cve) DO UPDATE SET
+                    epss = COALESCE(EXCLUDED.epss, cve_enrichment.epss),
+                    epss_percentile = COALESCE(
+                        EXCLUDED.epss_percentile,
+                        cve_enrichment.epss_percentile),
+                    cvss_score = COALESCE(
+                        EXCLUDED.cvss_score, cve_enrichment.cvss_score),
+                    cvss_severity = COALESCE(
+                        EXCLUDED.cvss_severity, cve_enrichment.cvss_severity),
+                    in_kev = EXCLUDED.in_kev,
+                    updated_at = NOW()
+                """,
+                (
+                    r["cve"],
+                    r.get("epss"),
+                    r.get("epss_percentile"),
+                    r.get("cvss_score"),
+                    r.get("cvss_severity"),
+                    bool(r.get("in_kev")),
+                ),
+            )
+    conn.commit()
+    return len(records)
 
 
 def get_indicator_stats(
@@ -705,7 +892,9 @@ def mark_article_enriched(
     content_hash: str,
     indicators_json: str,
     outbound_links_json: str = "[]",
+    simhash_bands: tuple[int, int, int, int] | None = None,
 ) -> None:
+    b0, b1, b2, b3 = simhash_bands or (None, None, None, None)
     query = """
     UPDATE articles
     SET canonical_url = COALESCE(canonical_url, %s),
@@ -715,6 +904,8 @@ def mark_article_enriched(
         content_hash = %s,
         indicators_json = %s,
         outbound_links_json = %s,
+        simhash_b0 = %s, simhash_b1 = %s,
+        simhash_b2 = %s, simhash_b3 = %s,
         fetched_at = NOW(),
         status = 'enriched',
         error = NULL
@@ -732,10 +923,57 @@ def mark_article_enriched(
                 content_hash,
                 indicators_json,
                 outbound_links_json,
+                b0,
+                b1,
+                b2,
+                b3,
                 article_id,
             ),
         )
     conn.commit()
+
+
+def find_near_duplicate_candidates(
+    conn: psycopg.Connection,
+    bands: tuple[int, int, int, int],
+    exclude_article_id: int,
+    limit: int = 200,
+) -> list[dict]:
+    """Enriched primaries sharing at least one SimHash band (candidate set for
+    a Hamming-distance check)."""
+    b0, b1, b2, b3 = bands
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT id, simhash_b0, simhash_b1, simhash_b2, simhash_b3
+            FROM articles
+            WHERE status = 'enriched' AND canonical_id IS NULL
+              AND id <> %s
+              AND (simhash_b0 = %s OR simhash_b1 = %s
+                   OR simhash_b2 = %s OR simhash_b3 = %s)
+            ORDER BY first_seen_at ASC
+            LIMIT %s
+            """,
+            (exclude_article_id, b0, b1, b2, b3, limit),
+        )
+        return cur.fetchall()
+
+
+def get_article_cve_values(
+    conn: psycopg.Connection, article_id: int
+) -> set[str]:
+    """The CVE indicators tied to an article (for CVE-aware dedup)."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT i.value
+            FROM article_indicators ai
+            JOIN indicators i ON i.id = ai.indicator_id
+            WHERE ai.article_id = %s AND i.ioc_type = 'cve'
+            """,
+            (article_id,),
+        )
+        return {r["value"] for r in cur.fetchall()}
 
 
 def find_duplicate_primary(

@@ -11,3 +11,5 @@ __pycache__/
 
 # Editable install egg-info
 *.egg-info/
+# Secrets
+.env

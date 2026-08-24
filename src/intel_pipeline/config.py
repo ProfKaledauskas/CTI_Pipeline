@@ -1,7 +1,13 @@
 import os
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
+
+# Load repo-root .env for local runs (Docker also injects it via env_file).
+# Existing environment variables win, so container config isn't overridden.
+load_dotenv(BASE_DIR / ".env")
 
 FEED_FILE = Path(
     os.getenv(
@@ -138,6 +144,12 @@ CATEGORIZE_LIMIT_PER_RUN = int(
 
 MIN_ARTICLE_LENGTH = int(os.getenv("INTEL_MIN_ARTICLE_LENGTH", "200"))
 
+# Fuzzy near-duplicate detection (SimHash). Two articles within this Hamming
+# distance (of 64 bits) are treated as the same story; the later one is folded
+# into the earlier as a duplicate. 0 disables.
+NEAR_DUP_ENABLED = os.getenv("INTEL_NEAR_DUP_ENABLED", "1") != "0"
+SIMHASH_MAX_DISTANCE = int(os.getenv("INTEL_SIMHASH_MAX_DISTANCE", "3"))
+
 LOG_LEVEL = os.getenv("INTEL_LOG_LEVEL", "INFO")
 
 MITRE_BUNDLE_PATH = Path(
@@ -173,3 +185,20 @@ STIX_EXPORT_BATCH = int(os.getenv("INTEL_STIX_EXPORT_BATCH", "50"))
 STIX_EXPORT_INTERVAL_SECONDS = int(
     os.getenv("INTEL_STIX_EXPORT_INTERVAL_SECONDS", "300")
 )
+
+# Structured IOC feeds (CISA KEV, abuse.ch, Spamhaus, ...): pre-typed, labeled
+# indicators that skip article enrichment and land straight in the indicators
+# tables as high-confidence data. No-auth feeds run out of the box; abuse.ch
+# feeds (ThreatFox/URLhaus/Feodo) activate when INTEL_ABUSECH_AUTHKEY is set.
+IOC_FEEDS_ENABLED = os.getenv("INTEL_IOC_FEEDS_ENABLED", "1") != "0"
+IOC_FEED_INTERVAL_SECONDS = int(
+    os.getenv("INTEL_IOC_FEED_INTERVAL_SECONDS", "3600")
+)
+
+# CVE enrichment: EPSS exploit-probability (FIRST.org, batch, no auth) + a
+# known-exploited flag from our CISA KEV feed. NVD CVSS is optional and slow
+# (rate-limited); leave INTEL_NVD_API_KEY empty to skip it.
+CVE_ENRICH_ENABLED = os.getenv("INTEL_CVE_ENRICH_ENABLED", "1") != "0"
+CVE_ENRICH_MAX_AGE_DAYS = int(os.getenv("INTEL_CVE_ENRICH_MAX_AGE_DAYS", "7"))
+NVD_API_KEY = os.getenv("INTEL_NVD_API_KEY", "")
+ABUSECH_AUTHKEY = os.getenv("INTEL_ABUSECH_AUTHKEY", "")
