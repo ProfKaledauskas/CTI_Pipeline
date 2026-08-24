@@ -58,6 +58,10 @@ from ..config import (
     MIN_SECONDS_BETWEEN_REQUESTS_PER_DOMAIN,
     RATE_LIMIT_OVERRIDES,
     REQUEST_TIMEOUT,
+    STIX_EXPORT_BATCH,
+    STIX_EXPORT_INTERVAL_SECONDS,
+    STIX_EXPORT_MODE,
+    STIX_SKIP_EMPTY,
 )
 from ..db import (
     find_duplicate_primary,
@@ -82,6 +86,7 @@ from ..db import (
     upsert_endpoint,
     upsert_source,
 )
+from ..export import build_exporter, export_pending
 from ..http import (
     BrowserFetcher,
     DomainRateLimiter,
@@ -901,6 +906,7 @@ def run_pipeline(
     run_ingest = stage in (None, "ingest")
     run_enrich = stage in (None, "enrich")
     run_categorize = stage in (None, "categorize")
+    run_export = STIX_EXPORT_MODE != "none" and stage in (None, "export")
 
     # Standby browser fallback, shared by the gather thread (blocked feeds)
     # and the enrich workers (blocked/empty articles). Lazy: no browser
@@ -977,11 +983,36 @@ def run_pipeline(
             t.start()
             threads.append(t)
 
+    # --- STIX export thread (dormant unless INTEL_STIX_EXPORT_MODE is set) ---
+    exporter = build_exporter(STIX_EXPORT_MODE) if run_export else None
+    if exporter is not None:
+        t = threading.Thread(
+            target=_worker_loop,
+            args=(
+                "export",
+                functools.partial(
+                    export_pending,
+                    pool,
+                    exporter,
+                    STIX_EXPORT_BATCH,
+                    STIX_SKIP_EMPTY,
+                ),
+                stop_event,
+                float(STIX_EXPORT_INTERVAL_SECONDS),
+            ),
+            name="export",
+            daemon=True,
+        )
+        t.start()
+        threads.append(t)
+
     logger.info(
-        "Pipeline running: gather=%s enrich_workers=%s categorize_workers=%s",
+        "Pipeline running: gather=%s enrich_workers=%s categorize_workers=%s"
+        " export=%s",
         run_ingest,
         ENRICH_WORKERS if run_enrich else 0,
         CATEGORIZE_WORKERS if run_categorize else 0,
+        STIX_EXPORT_MODE if exporter is not None else "off",
     )
 
     # Block until stop is requested, then wait for all threads to exit
@@ -997,6 +1028,8 @@ def run_pipeline(
 
     if browser is not None:
         browser.close()
+    if exporter is not None:
+        exporter.close()
 
     try:
         with pool.connection() as conn:

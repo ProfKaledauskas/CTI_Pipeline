@@ -230,6 +230,64 @@ def get_indicator_stats(
         return cur.fetchone()
 
 
+def get_article_indicators(
+    conn: psycopg.Connection, article_id: int
+) -> list[dict]:
+    """Rich IOC records for one article (type, value, defanged, confidence)."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT i.ioc_type AS type, i.value, ai.defanged, ai.confidence
+            FROM article_indicators ai
+            JOIN indicators i ON i.id = ai.indicator_id
+            WHERE ai.article_id = %s
+            """,
+            (article_id,),
+        )
+        return cur.fetchall()
+
+
+def get_articles_for_export(
+    conn: psycopg.Connection, limit: int
+) -> list[dict]:
+    """Enriched articles not yet exported (opencti_status IS NULL)."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT a.id, a.url, a.canonical_url, a.title, a.summary,
+                   a.published_at, a.indicators_json, a.categories_json,
+                   s.name AS source_name
+            FROM articles a
+            LEFT JOIN sources s ON s.id = a.source_id
+            WHERE a.status = 'enriched' AND a.opencti_status IS NULL
+            ORDER BY a.id
+            LIMIT %s
+            """,
+            (limit,),
+        )
+        return cur.fetchall()
+
+
+def mark_article_exported(
+    conn: psycopg.Connection,
+    article_id: int,
+    status: str,
+    report_id: str | None = None,
+    error: str | None = None,
+) -> None:
+    """Record the export outcome on the article (opencti_* columns)."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE articles
+            SET opencti_status = %s, opencti_report_id = %s, opencti_error = %s
+            WHERE id = %s
+            """,
+            (status, report_id, error, article_id),
+        )
+    conn.commit()
+
+
 def get_source_by_id(conn: psycopg.Connection, source_id: int) -> dict | None:
     with conn.cursor() as cur:
         cur.execute("SELECT * FROM sources WHERE id = %s", (source_id,))

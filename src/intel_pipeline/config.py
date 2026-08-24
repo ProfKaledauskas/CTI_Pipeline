@@ -158,3 +158,18 @@ MITRE_BUNDLE_MAX_AGE_DAYS = int(
 
 OPENCTI_URL = os.getenv("OPENCTI_URL")
 OPENCTI_TOKEN = os.getenv("OPENCTI_TOKEN")
+
+# STIX export of enriched articles.
+#   none    - disabled (default; nothing runs)
+#   file    - write bundles to STIX_EXPORT_DIR (works offline, load anywhere)
+#   opencti - push to OpenCTI (needs OPENCTI_URL/TOKEN; connector TBD)
+STIX_EXPORT_MODE = os.getenv("INTEL_STIX_EXPORT_MODE", "none")
+STIX_EXPORT_DIR = Path(
+    os.getenv("INTEL_STIX_EXPORT_DIR", str(BASE_DIR / "data" / "stix_bundles"))
+)
+# Articles with no extractable STIX content: skip vs emit a minimal Report.
+STIX_SKIP_EMPTY = os.getenv("INTEL_STIX_SKIP_EMPTY", "1") != "0"
+STIX_EXPORT_BATCH = int(os.getenv("INTEL_STIX_EXPORT_BATCH", "50"))
+STIX_EXPORT_INTERVAL_SECONDS = int(
+    os.getenv("INTEL_STIX_EXPORT_INTERVAL_SECONDS", "300")
+)
