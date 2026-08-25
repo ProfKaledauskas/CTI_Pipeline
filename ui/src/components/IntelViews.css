@@ -178,7 +178,7 @@
   gap: 8px;
   font-size: 12px;
 }
-.drill-source { color: var(--text3); min-width: 120px; }
+.drill-source { color: var(--text2); min-width: 120px; font-weight: 500; }
 .drill-title {
   color: var(--accent2);
   overflow: hidden;
@@ -186,5 +186,35 @@
   white-space: nowrap;
   flex: 1;
 }
-.drill-date { color: var(--text3); white-space: nowrap; }
-.drill-conf { color: var(--text3); font-variant-numeric: tabular-nums; }
+.drill-date {
+  color: var(--text);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  min-width: 92px;
+  text-align: right;
+}
+
+/* Confidence pill: number, colored by band, with a leading "conf" label. */
+.drill-conf {
+  display: inline-flex;
+  align-items: center;
+  min-width: 34px;
+  justify-content: center;
+  padding: 1px 8px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.drill-conf::before {
+  content: 'conf';
+  font-size: 9px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.7;
+  margin-right: 4px;
+}
+.conf-pill-hi  { background: #052e16; color: #86efac; border: 1px solid #166534; }
+.conf-pill-mid { background: #422006; color: #fcd34d; border: 1px solid #a16207; }
+.conf-pill-lo  { background: var(--surface2); color: var(--text2); border: 1px solid var(--border2); }

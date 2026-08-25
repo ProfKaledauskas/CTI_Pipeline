@@ -28,6 +28,15 @@ function TagRow({ cls, label, desc }) {
   )
 }
 
+function BadgeRow({ cls, label, desc }) {
+  return (
+    <div className="help-tag-row">
+      <span className={`badge ${cls}`}>{label}</span>
+      <span className="help-color-desc">{desc}</span>
+    </div>
+  )
+}
+
 export default function HelpView() {
   return (
     <div className="help-shell">
@@ -52,10 +61,48 @@ export default function HelpView() {
             <TagRow cls="tag-sector"  label="Sector"   desc="CISA critical infrastructure sector matched by keyword (e.g. 'hospital' → Healthcare, 'pipeline transportation' → Energy)." />
             <TagRow cls="tag-group"   label="APT Group" desc="Threat actor or ransomware group name matched from MITRE ATT&CK + curated fallback list. Alias-aware (e.g. 'Midnight Blizzard' → APT29)." />
             <TagRow cls="tag-cve"     label="CVE"       desc="CVE identifier extracted directly from article text (e.g. CVE-2024-1234)." />
-            <TagRow cls="tag-ip"      label="IP"        desc="IPv4 address extracted from article text." />
+            <TagRow cls="tag-ip"      label="IP"        desc="IPv4 / IPv6 address or CIDR block extracted from article text." />
             <TagRow cls="tag-hash"    label="Hash"      desc="MD5 / SHA1 / SHA256 file hash extracted from article text." />
             <TagRow cls="tag-email"   label="Email"     desc="Email address extracted from article text (threat actor infrastructure)." />
+            <TagRow cls="tag-domain"  label="Domain"    desc="Malicious domain — kept only when the author defanged it (e.g. evil[.]com), to avoid citing benign sources." />
+            <TagRow cls="tag-url"     label="URL"       desc="Malicious URL — also defang-gated like domains." />
+            <TagRow cls="tag-ttp"     label="TTP"       desc="MITRE ATT&CK technique id referenced in the text (e.g. T1566)." />
+            <TagRow cls="tag-registry" label="Registry" desc="Windows registry key/path used by malware for persistence or config." />
+            <TagRow cls="tag-crypto"  label="Crypto"    desc="Cryptocurrency wallet address (Bitcoin, Ethereum, Monero, Zcash) — e.g. ransom addresses." />
           </div>
+        </Section>
+
+        <Section title="Indicator Confidence & Provenance">
+          <p className="help-p">Every extracted indicator carries a <strong>confidence</strong> score (0–100) shown as a colored meter on the article detail pane. It reflects how the IOC was written (defanging, surrounding wording) and rises when the same IOC is corroborated across multiple sources.</p>
+          <div className="help-color-list">
+            <ColorRow color="var(--green)"  label="High (70–100)"  desc="Defanged and/or written in clear IOC context, or corroborated across sources." />
+            <ColorRow color="var(--yellow)" label="Medium (40–69)" desc="Some IOC-context signal but not defanged or corroborated." />
+            <ColorRow color="var(--text3)"  label="Low (0–39)"     desc="Weak signal — treat as a lead, verify before use." />
+          </div>
+          <p className="help-p" style={{ marginTop: 12 }}>Indicators are also labeled with where they came from and what enrichment is known:</p>
+          <div className="help-tag-list">
+            <BadgeRow cls="badge-kev"  label="KEV"       desc="Listed in the CISA Known Exploited Vulnerabilities catalog — actively exploited in the wild." />
+            <BadgeRow cls="badge-epss" label="EPSS 92%"  desc="FIRST.org EPSS exploit-probability for a CVE over the next 30 days." />
+            <BadgeRow cls="badge-cvss" label="CVSS 9.8"  desc="CVSS base severity score, when available." />
+            <BadgeRow cls="badge-feed" label="FEED"      desc="Also arrived from a structured threat feed (CISA KEV, abuse.ch, Spamhaus…), not just article text." />
+            <BadgeRow cls="badge-corr" label="×7"        desc="Corroboration — how many of our articles cite this exact indicator." />
+            <BadgeRow cls="badge-defang" label="defanged" desc="The author had defanged this IOC (e.g. hxxp://, evil[.]com), a strong signal it is a real indicator." />
+          </div>
+        </Section>
+
+        <Section title="CVEs Tab">
+          <p className="help-p">The <strong>CVEs</strong> tab lists every enriched CVE, ranked by risk: <strong>KEV first, then EPSS probability</strong>. Each row shows its EPSS %, CVSS score, whether it also came from a feed, and how many of our articles mention it.</p>
+          <p className="help-p">Click the <strong>article count</strong> to expand the exact articles that reference the CVE, each with its source, date, and extraction confidence. Use <strong>KEV only</strong> to focus on actively-exploited vulnerabilities, or the search box to jump to a CVE id. <strong>NVD ↗</strong> opens the official record.</p>
+        </Section>
+
+        <Section title="IOC Feeds Tab">
+          <p className="help-p">The <strong>IOC Feeds</strong> tab surfaces the structured threat feeds ingested alongside articles — pre-typed, pre-labeled, high-confidence indicators. Pick a feed in the left rail (CISA KEV, ThreatFox, URLhaus, Spamhaus DROP, Feodo Tracker) or view all.</p>
+          <p className="help-p">Feed IOCs that our own articles also cite are marked <strong>×N</strong>; clicking it lists those articles. This is the highest-signal data in the platform — an indicator confirmed by both a curated feed and independent reporting.</p>
+        </Section>
+
+        <Section title="STIX Export">
+          <p className="help-p">The <strong>⤓ Export STIX</strong> button on any article downloads a <strong>STIX 2.1</strong> bundle: a Report plus Indicators, Observables, Vulnerabilities, Attack-Patterns, Intrusion-Sets, and their relationships, with deterministic ids so OpenCTI de-duplicates on import. Per-IOC confidence is boosted by cross-source corroboration before export.</p>
+          <p className="help-p help-note">The pipeline can also export continuously (all enriched articles) via <code>INTEL_STIX_EXPORT_MODE=file</code> or <code>=opencti</code>.</p>
         </Section>
 
         <Section title="Adding a Source">

@@ -1,4 +1,7 @@
 import { useState, useEffect } from 'react'
+import { confClass } from './iocFormat.js'
+
+const DATE_FMT = { day: 'numeric', month: 'short', year: 'numeric' }
 
 // Drill-down: the articles that cite a given IOC (type + value). Used to link a
 // feed IOC or an enriched CVE back to the articles it appears in.
@@ -27,10 +30,14 @@ export default function IndicatorArticles({ type, value }) {
           <a className="drill-title" href={a.url} target="_blank" rel="noopener">
             {a.title || '(no title)'}
           </a>
-          <span className="drill-date">
-            {a.published_at ? new Date(a.published_at).toLocaleDateString('en-GB') : ''}
-          </span>
-          {a.confidence != null && <span className="drill-conf">conf {a.confidence}</span>}
+          <time className="drill-date">
+            {a.published_at ? new Date(a.published_at).toLocaleDateString('en-GB', DATE_FMT) : '—'}
+          </time>
+          {a.confidence != null && (
+            <span className={`drill-conf conf-pill-${confClass(a.confidence)}`} title="Extraction confidence">
+              {a.confidence}
+            </span>
+          )}
         </div>
       ))}
     </div>
