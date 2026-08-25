@@ -49,7 +49,7 @@ export default function HelpView() {
             <ColorRow color="var(--green)"  label="Enriched"   desc="Article fetched, text extracted, indicators identified. Ready for analysis." />
             <ColorRow color="var(--yellow)" label="Discovered" desc="URL found in a feed or sitemap but not yet fetched or enriched." />
             <ColorRow color="var(--red)"    label="Error"      desc="Enrichment failed (fetch error, extraction failure, etc). Will not be retried automatically." />
-            <ColorRow color="var(--text3)"  label="Filtered"   desc="Rejected by path rules, robots.txt, or the cyber-relevance gate. Not a security article." />
+            <ColorRow color="var(--text3)"  label="Filtered"   desc="Rejected by path rules, robots.txt, or the topic relevance gate (matched no intelligence topic)." />
             <ColorRow color="#92400e"        label="Outdated"   desc="Published before the pipeline minimum date (2025-01-01). Kept for deduplication but not shown by default." />
           </div>
         </Section>
@@ -129,14 +129,20 @@ export default function HelpView() {
           <p className="help-p" style={{ marginTop: 12 }}>The pipeline has three internal stages that run concurrently:</p>
           <ol className="help-ol">
             <li><strong>Gather</strong> — polls feeds, upserts new article URLs into the DB as <em>discovered</em>.</li>
-            <li><strong>Enrich</strong> — fetches each discovered article, extracts text/title/date, runs filters and the cyber-relevance gate, extracts IOCs.</li>
+            <li><strong>Enrich</strong> — fetches each discovered article, extracts text/title/date, extracts IOCs, and classifies topics (dropping anything that matches no topic).</li>
             <li><strong>Categorize</strong> — runs country/sector/group matching on enriched articles and stores results.</li>
           </ol>
         </Section>
 
-        <Section title="Cyber Relevance Gate">
-          <p className="help-p">Articles from non-specialist sources (Reuters, CNN, Politico…) are passed through a keyword gate after enrichment. If the full article text contains none of ~100 cyber-security terms (ransomware, CVE, breach, APT, phishing, etc.) it is marked <em>filtered</em> with reason <code>no cyber relevance</code>.</p>
-          <p className="help-p">Specialist security publishers (BleepingComputer, The Register, Krebs, etc.) are <strong>exempt</strong> — every article passes regardless of content.</p>
+        <Section title="Topics & Relevance">
+          <p className="help-p">This platform aggregates <strong>intelligence across domains</strong>, not just cyber. Every enriched article is classified into one or more <strong>topics</strong>. An article that matches <strong>no</strong> topic is treated as noise and marked <em>filtered</em> with reason <code>no intel relevance</code>. The topic classifier <em>is</em> the relevance gate — there is no separate cyber-only filter.</p>
+          <div className="help-tag-list">
+            <TagRow cls="tag-cyber"     label="Cyber"     desc="Cyberattacks, malware, breaches, vulnerabilities, threat actors. Reuses the vetted ~200-term security keyword list." />
+            <TagRow cls="tag-political" label="Political"  desc="Elections, diplomacy, sanctions, government/policy, geopolitics, disinformation." />
+            <TagRow cls="tag-terrorism" label="Terrorism"  desc="Terrorist attacks, extremism, radicalization, designated groups." />
+            <TagRow cls="tag-military"  label="Military & Espionage" desc="Armed conflict, strikes, defense operations, plus spying, surveillance and intelligence ops." />
+          </div>
+          <p className="help-p" style={{ marginTop: 12 }}>Specialist security publishers (BleepingComputer, The Register, Krebs…) are still <strong>exempt</strong> — they always pass, labeled <span className="tag tag-cyber">Cyber</span>. Topics appear on every article card and in the detail pane, and you can filter the feed by topic. New topics are easy to add — one keyword list in <code>analysis/topics.py</code>.</p>
         </Section>
 
         <Section title="Evidence Snippets">

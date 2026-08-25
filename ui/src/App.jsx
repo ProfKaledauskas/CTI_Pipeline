@@ -14,7 +14,7 @@ const DashboardView = lazy(() => import('./components/DashboardView.jsx'))
 export default function App() {
   const [tab, setTab] = useState('feed')
   const [stats, setStats] = useState(null)
-  const [taxonomy, setTaxonomy] = useState({ countries: [], sectors: [], groups: [] })
+  const [taxonomy, setTaxonomy] = useState({ countries: [], sectors: [], groups: [], topics: [] })
   const [showAddSource, setShowAddSource] = useState(false)
   const [sourceAdded, setSourceAdded] = useState(0)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)

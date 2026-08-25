@@ -13,3 +13,8 @@ __pycache__/
 *.egg-info/
 # Secrets
 .env
+
+# Vite build output (hashed bundles change every build). index.html is kept
+# tracked; run `cd ui && npm run build` to regenerate the assets it references.
+/frontend/dist/assets/
+/ui/node_modules/

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Tag } from './Tags.jsx'
 import { iocTagType, confClass } from './iocFormat.js'
+import { topicLabel } from './topics.js'
 import CategoryEditor from './CategoryEditor.jsx'
 import './ArticleDetail.css'
 
@@ -50,6 +51,7 @@ export default function ArticleDetail({ articleId, taxonomy, onCategoriesSaved }
   ]
 
   const links = Array.isArray(a.outbound_links) ? a.outbound_links : []
+  const topics = Array.isArray(a.topics) ? a.topics : []
 
   return (
     <div className="article-detail">
@@ -69,6 +71,16 @@ export default function ArticleDetail({ articleId, taxonomy, onCategoriesSaved }
         <h2 className="detail-title">{a.title || '(no title)'}</h2>
         <a className="detail-url" href={url} target="_blank" rel="noopener">{url}</a>
       </div>
+
+      {/* Topics — the intelligence relevance labels */}
+      {topics.length > 0 && (
+        <section className="detail-section">
+          <h4 className="section-title">Topics</h4>
+          <div className="detail-chips">
+            {topics.map(t => <Tag key={t} type={t}>{topicLabel(t)}</Tag>)}
+          </div>
+        </section>
+      )}
 
       {/* Summary */}
       {a.summary && (

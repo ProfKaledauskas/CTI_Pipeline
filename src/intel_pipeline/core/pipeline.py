@@ -46,7 +46,7 @@ from ..analysis import (
     indicators_to_blob,
 )
 from ..analysis.categories import extract_categories
-from ..analysis.cyber_gate import is_cyber_relevant
+from ..analysis.topics import classify_topics, is_intel_relevant
 from ..collectors import build_collectors, collect_all
 from ..config import (
     CATEGORIZE_LIMIT_PER_RUN,
@@ -350,11 +350,11 @@ def ingest_feeds(
                     )
                     continue
                 if item.title and item.summary:
-                    if not is_cyber_relevant(
+                    if not is_intel_relevant(
                         f"{item.title} {item.summary}", source_domain
                     ):
                         skipped_irrelevant += 1
-                        logger.debug("Early cyber gate drop: %s", item.url)
+                        logger.debug("Early relevance drop: %s", item.url)
                         continue
                 candidate_items.append(item)
 
@@ -697,16 +697,19 @@ def _enrich_batch(
                 processed += 1
                 continue
 
-            if not is_cyber_relevant(text, source_domain):
+            # Topic classification is the relevance boundary: an article that
+            # belongs to no intelligence topic is not aggregated.
+            topics = classify_topics(text, source_domain)
+            if not topics:
                 with pool.connection() as conn:
                     mark_article_filtered(
                         conn,
                         article_id=article["id"],
-                        reason="no cyber relevance",
+                        reason="no intel relevance",
                         title=extracted.title or article.get("title"),
                         published_at=resolved_date,
                     )
-                logger.info("No cyber relevance id=%s", article["id"])
+                logger.info("No intel relevance id=%s", article["id"])
                 processed += 1
                 continue
 
@@ -722,6 +725,7 @@ def _enrich_batch(
                     indicators_json=json_dump(indicators_to_blob(iocs)),
                     outbound_links_json=json_dump(outbound_links),
                     simhash_bands=bands,
+                    topics_json=json_dump(topics),
                 )
                 # Normalized IOCs for cross-article correlation / confidence.
                 upsert_article_indicators(

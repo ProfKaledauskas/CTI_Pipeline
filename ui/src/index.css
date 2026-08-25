@@ -88,6 +88,12 @@ select { color-scheme: dark; }
 .tag-crypto   { background: #422006; color: #fdba74; border: 1px solid #b45309; }
 .tag-ioc      { background: var(--surface2); color: var(--text2); border: 1px solid var(--border2); }
 
+/* Intelligence topics (the relevance labels) */
+.tag-cyber      { background: #042f2e; color: #5eead4; border: 1px solid #0f766e; }
+.tag-political  { background: #1e1b4b; color: #a5b4fc; border: 1px solid #4338ca; }
+.tag-terrorism  { background: #450a0a; color: #fca5a5; border: 1px solid #b91c1c; }
+.tag-military   { background: #422006; color: #fcd34d; border: 1px solid #a16207; }
+
 /* ── Provenance / enrichment badges ── */
 .badge {
   display: inline-flex; align-items: center;

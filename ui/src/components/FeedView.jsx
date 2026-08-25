@@ -25,7 +25,7 @@ export default function FeedView({ taxonomy, onStatsChange }) {
 
   const [filters, setFilters] = useState({
     status: '', source: '', sort: '', dateFrom: '', dateTo: '',
-    country: '', sector: '', group: '',
+    topic: '', country: '', sector: '', group: '',
   })
 
   const loadFeed = useCallback(async (pg = 1) => {
@@ -35,6 +35,7 @@ export default function FeedView({ taxonomy, onStatsChange }) {
     if (filters.source)   params.set('source_id', filters.source)
     if (filters.dateFrom) params.set('date_from', filters.dateFrom)
     if (filters.dateTo)   params.set('date_to',   filters.dateTo)
+    if (filters.topic)    params.set('topic',     filters.topic)
     if (filters.country)  params.set('country',   filters.country)
     if (filters.sector)   params.set('sector',    filters.sector)
     if (filters.group)    params.set('group',     filters.group)

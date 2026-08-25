@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { topicLabel } from './topics.js'
 import './FilterBar.css'
 
 const STATUS_OPTS = [
@@ -16,7 +17,7 @@ const SORT_OPTS = [
   { value: 'pubdate', label: 'Publish date' },
 ]
 
-const EMPTY = { status: '', source: '', sort: '', dateFrom: '', dateTo: '', country: '', sector: '', group: '' }
+const EMPTY = { status: '', source: '', sort: '', dateFrom: '', dateTo: '', topic: '', country: '', sector: '', group: '' }
 
 export default function FilterBar({ filters, setFilters, taxonomy }) {
   const [sources, setSources] = useState([])
@@ -87,6 +88,13 @@ export default function FilterBar({ filters, setFilters, taxonomy }) {
                 title="To"
               />
             </div>
+          </Field>
+
+          <Field label="Topic">
+            <select className="filter-select" value={filters.topic} onChange={e => set('topic', e.target.value)}>
+              <option value="">All topics</option>
+              {(taxonomy.topics || []).map(t => <option key={t} value={t}>{topicLabel(t)}</option>)}
+            </select>
           </Field>
 
           <Field label="Country">

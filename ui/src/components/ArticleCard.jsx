@@ -1,4 +1,5 @@
 import { Tag } from './Tags.jsx'
+import { topicLabel } from './topics.js'
 import './ArticleCard.css'
 
 function highlight(text, query) {
@@ -21,6 +22,7 @@ export default function ArticleCard({ article: a, selected, onSelect, onDelete, 
     : '—'
 
   const chips = [
+    ...(a.topics || []).map(v => ({ type: v, v: topicLabel(v) })),
     ...(cat.countries || []).slice(0, 2).map(v => ({ type: 'country', v })),
     ...(cat.sectors   || []).slice(0, 1).map(v => ({ type: 'sector',  v })),
     ...(cat.groups    || []).slice(0, 2).map(v => ({ type: 'group',   v })),

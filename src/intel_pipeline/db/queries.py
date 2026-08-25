@@ -81,6 +81,12 @@ def init_db(conn: psycopg.Connection) -> None:
     ADD COLUMN IF NOT EXISTS canonical_id BIGINT
         REFERENCES articles(id) ON DELETE SET NULL;
 
+    -- Intelligence topics assigned at enrich time (JSON array of topic keys:
+    -- cyber / political / terrorism / military). Also the relevance boundary:
+    -- an article with no topic is filtered as "no intel relevance".
+    ALTER TABLE articles
+    ADD COLUMN IF NOT EXISTS topics_json TEXT;
+
     CREATE INDEX IF NOT EXISTS idx_articles_status_published_at
         ON articles(status, published_at DESC);
 
@@ -893,6 +899,7 @@ def mark_article_enriched(
     indicators_json: str,
     outbound_links_json: str = "[]",
     simhash_bands: tuple[int, int, int, int] | None = None,
+    topics_json: str | None = None,
 ) -> None:
     b0, b1, b2, b3 = simhash_bands or (None, None, None, None)
     query = """
@@ -904,6 +911,7 @@ def mark_article_enriched(
         content_hash = %s,
         indicators_json = %s,
         outbound_links_json = %s,
+        topics_json = %s,
         simhash_b0 = %s, simhash_b1 = %s,
         simhash_b2 = %s, simhash_b3 = %s,
         fetched_at = NOW(),
@@ -923,6 +931,7 @@ def mark_article_enriched(
                 content_hash,
                 indicators_json,
                 outbound_links_json,
+                topics_json,
                 b0,
                 b1,
                 b2,

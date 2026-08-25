@@ -367,6 +367,9 @@ def list_articles(
     group: Optional[str] = Query(
         None, description="Filter by threat group in categories_json"
     ),
+    topic: Optional[str] = Query(
+        None, description="Filter by intel topic (cyber/political/...)"
+    ),
     sort: Optional[str] = Query(
         None,
         description=(
@@ -422,6 +425,10 @@ def list_articles(
         conditions.append("a.categories_json::jsonb -> 'groups' @> %s::jsonb")
         params.append(json.dumps([group.strip()]))
 
+    if topic and topic.strip():
+        conditions.append("a.topics_json::jsonb @> %s::jsonb")
+        params.append(json.dumps([topic.strip()]))
+
     where_clause = ("WHERE " + " AND ".join(conditions)) if conditions else ""
 
     count_sql = f"""
@@ -464,6 +471,7 @@ def list_articles(
             a.status,
             a.indicators_json,
             a.categories_json,
+            a.topics_json,
             a.categories_reviewed,
             a.first_seen_at,
             a.fetched_at,
@@ -497,6 +505,7 @@ def list_articles(
                 "categories_json",
                 {"countries": [], "sectors": [], "groups": []},
             ),
+            ("topics_json", []),
         ):
             if item.get(json_field):
                 try:
@@ -569,26 +578,25 @@ def get_article(article_id: int):
     # before clearing the raw field
     article["categories_processed"] = bool(article.get("categories_json"))
 
+    _list_default_fields = ("outbound_links_json", "topics_json")
     for json_field in (
         "indicators_json",
         "discovered_via_json",
         "discovery_sources_json",
         "categories_json",
         "outbound_links_json",
+        "topics_json",
     ):
+        default = [] if json_field in _list_default_fields else {}
         if article.get(json_field):
             try:
                 article[json_field.replace("_json", "")] = json.loads(
                     article[json_field]
                 )
             except (json.JSONDecodeError, TypeError):
-                article[json_field.replace("_json", "")] = (
-                    {} if json_field != "outbound_links_json" else []
-                )
+                article[json_field.replace("_json", "")] = default
         else:
-            article[json_field.replace("_json", "")] = (
-                {} if json_field != "outbound_links_json" else []
-            )
+            article[json_field.replace("_json", "")] = default
         article.pop(json_field, None)
 
     categories = article.get("categories") or {}
@@ -1086,11 +1094,13 @@ def get_taxonomy():
         COUNTRY_TERMS,
         SECTOR_KEYWORDS,
     )
+    from ..analysis.topics import TOPIC_KEYS
 
     return {
         "groups": sorted(APT_GROUPS.keys()),
         "countries": sorted(COUNTRY_TERMS.keys()),
         "sectors": sorted(SECTOR_KEYWORDS.keys()),
+        "topics": list(TOPIC_KEYS),
     }
 
 
