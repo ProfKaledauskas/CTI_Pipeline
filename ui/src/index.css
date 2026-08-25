@@ -81,6 +81,40 @@ select { color-scheme: dark; }
 .tag-hash     { background: #1c1917; color: #a8a29e; border: 1px solid #44403c; }
 .tag-email    { background: #0c1a2e; color: #93c5fd; border: 1px solid #1e40af; }
 .tag-status   { background: var(--surface2); color: var(--text2); border: 1px solid var(--border2); }
+.tag-domain   { background: #0c1a2e; color: #7dd3fc; border: 1px solid #0369a1; }
+.tag-url      { background: #172554; color: #93c5fd; border: 1px solid #1e40af; }
+.tag-ttp      { background: #422006; color: #fcd34d; border: 1px solid #a16207; }
+.tag-registry { background: #1c1917; color: #d6d3d1; border: 1px solid #57534e; }
+.tag-crypto   { background: #422006; color: #fdba74; border: 1px solid #b45309; }
+.tag-ioc      { background: var(--surface2); color: var(--text2); border: 1px solid var(--border2); }
+
+/* ── Provenance / enrichment badges ── */
+.badge {
+  display: inline-flex; align-items: center;
+  padding: 1px 6px; border-radius: var(--radius-sm);
+  font-size: 10px; font-weight: 600; letter-spacing: 0.02em;
+  text-transform: uppercase; white-space: nowrap;
+}
+.badge-kev    { background: #450a0a; color: #fca5a5; border: 1px solid #991b1b; }
+.badge-epss   { background: #431407; color: #fdba74; border: 1px solid #c2410c; }
+.badge-cvss   { background: #2e1065; color: #d8b4fe; border: 1px solid #7e22ce; }
+.badge-feed   { background: #052e16; color: #86efac; border: 1px solid #166534; }
+.badge-corr   { background: #0c1a2e; color: #93c5fd; border: 1px solid #1e40af; }
+.badge-defang { background: var(--surface2); color: var(--text3); border: 1px solid var(--border2); text-transform: none; }
+.badge-warn   { background: #422006; color: #fcd34d; border: 1px solid #a16207; }
+
+/* ── Confidence meter ── */
+.conf { display: inline-flex; align-items: center; gap: 6px; }
+.conf-bar { width: 46px; height: 5px; border-radius: 3px; background: var(--border); overflow: hidden; }
+.conf-fill { display: block; height: 100%; border-radius: 3px; }
+.conf-num { font-size: 11px; color: var(--text2); font-variant-numeric: tabular-nums; min-width: 20px; text-align: right; }
+.conf-hi  .conf-fill { background: var(--green); }
+.conf-mid .conf-fill { background: var(--yellow); }
+.conf-lo  .conf-fill { background: var(--text3); }
+.conf-hi  .conf-num { color: var(--green); }
+.conf-mid .conf-num { color: var(--yellow); }
+
+.btn-xs { padding: 2px 8px; font-size: 11px; }
 
 /* Status dot */
 .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }

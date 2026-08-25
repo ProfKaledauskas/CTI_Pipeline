@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Tag } from './Tags.jsx'
+import { iocTagType, confClass } from './iocFormat.js'
 import CategoryEditor from './CategoryEditor.jsx'
 import './ArticleDetail.css'
 
@@ -30,12 +31,16 @@ export default function ArticleDetail({ articleId, taxonomy, onCategoriesSaved }
 
   const pubDate = a.published_at ? new Date(a.published_at).toLocaleString('en-GB') : '—'
 
-  const allInd = [
-    ...(ind.cves   || []).map(v => ({ type: 'cve',   v })),
-    ...(ind.ips    || []).map(v => ({ type: 'ip',    v })),
-    ...(ind.hashes || []).map(v => ({ type: 'hash',  v })),
-    ...(ind.emails || []).map(v => ({ type: 'email', v })),
+  // Per-IOC records (confidence + provenance) from the normalized tables;
+  // fall back to the flat blob if enrichment hasn't populated them yet.
+  const rich = Array.isArray(a.rich_indicators) ? a.rich_indicators : []
+  const flatInd = [
+    ...(ind.cves   || []).map(v => ({ type: 'cve',   value: v })),
+    ...(ind.ips    || []).map(v => ({ type: 'ipv4',  value: v })),
+    ...(ind.hashes || []).map(v => ({ type: 'sha256', value: v })),
+    ...(ind.emails || []).map(v => ({ type: 'email', value: v })),
   ]
+  const iocs = rich.length > 0 ? rich : flatInd
 
   const snips = a.category_snippets || {}
   const snipEntries = [
@@ -55,6 +60,11 @@ export default function ArticleDetail({ articleId, taxonomy, onCategoriesSaved }
           <span className="detail-source">{source}</span>
           <span className="detail-date">{pubDate}</span>
           <span className={`tag tag-status`}>{a.status}</span>
+          <a
+            className="btn btn-ghost btn-xs detail-export"
+            href={`/api/articles/${a.id}/stix`}
+            title="Download a STIX 2.1 bundle for this article"
+          >⤓ Export STIX</a>
         </div>
         <h2 className="detail-title">{a.title || '(no title)'}</h2>
         <a className="detail-url" href={url} target="_blank" rel="noopener">{url}</a>
@@ -97,12 +107,14 @@ export default function ArticleDetail({ articleId, taxonomy, onCategoriesSaved }
         )}
       </section>
 
-      {/* Indicators */}
-      {allInd.length > 0 && (
+      {/* Indicators — per-IOC confidence + enrichment / feed provenance */}
+      {iocs.length > 0 && (
         <section className="detail-section">
-          <h4 className="section-title">Threat Indicators</h4>
-          <div className="detail-chips">
-            {allInd.map((c, i) => <Tag key={i} type={c.type}>{c.v}</Tag>)}
+          <h4 className="section-title">
+            Threat Indicators <span className="section-count">{iocs.length}</span>
+          </h4>
+          <div className="ioc-table">
+            {iocs.map((x, i) => <IocRow key={i} x={x} />)}
           </div>
         </section>
       )}
@@ -146,6 +158,35 @@ export default function ArticleDetail({ articleId, taxonomy, onCategoriesSaved }
             ))}
           </div>
         </section>
+      )}
+    </div>
+  )
+}
+
+// One indicator row: type, value, provenance badges, and a confidence meter.
+function IocRow({ x }) {
+  const conf = Number.isFinite(x.confidence) ? x.confidence : null
+  const feeds = Array.isArray(x.feeds) ? x.feeds : []
+  const feedTitle = feeds.map(f => f.feed).join(', ')
+  const epssPct = x.epss != null ? Math.round(x.epss * 100) : null
+
+  return (
+    <div className="ioc-row">
+      <Tag type={iocTagType(x.type)}>{x.type}</Tag>
+      <span className="ioc-value" title={x.value}>{x.value}</span>
+      <span className="ioc-badges">
+        {x.in_kev && <span className="badge badge-kev" title="CISA Known Exploited">KEV</span>}
+        {epssPct != null && <span className="badge badge-epss" title="EPSS exploit probability">EPSS {epssPct}%</span>}
+        {x.cvss_score != null && <span className="badge badge-cvss" title="CVSS score">CVSS {x.cvss_score}</span>}
+        {feeds.length > 0 && <span className="badge badge-feed" title={`Structured feed: ${feedTitle}`}>FEED</span>}
+        {x.article_count > 1 && <span className="badge badge-corr" title={`Cited in ${x.article_count} articles`}>×{x.article_count}</span>}
+        {x.defanged && <span className="badge badge-defang" title="Author defanged this IOC">defanged</span>}
+      </span>
+      {conf != null && (
+        <span className={`conf conf-${confClass(conf)}`} title="Extraction confidence">
+          <span className="conf-bar"><span className="conf-fill" style={{ width: `${conf}%` }} /></span>
+          <span className="conf-num">{conf}</span>
+        </span>
       )}
     </div>
   )

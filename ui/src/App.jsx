@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback, lazy, Suspense } from 'react'
 import Sidebar from './components/Sidebar.jsx'
 import FeedView from './components/FeedView.jsx'
+import CvesView from './components/CvesView.jsx'
+import FeedsView from './components/FeedsView.jsx'
 import SourcesView from './components/SourcesView.jsx'
 import OpsView from './components/OpsView.jsx'
 import HelpView from './components/HelpView.jsx'
@@ -45,6 +47,8 @@ export default function App() {
         {tab === 'feed' && (
           <FeedView taxonomy={taxonomy} onStatsChange={loadStats} />
         )}
+        {tab === 'cves' && <CvesView />}
+        {tab === 'feeds' && <FeedsView />}
         {tab === 'sources' && (
           <SourcesView key={sourceAdded} onStatsChange={loadStats} />
         )}

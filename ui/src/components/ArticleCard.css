@@ -32,6 +32,23 @@
   white-space: nowrap;
 }
 
+.card-flag {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text2);
+  background: var(--surface2);
+  border: 1px solid var(--border2);
+  border-radius: 99px;
+  padding: 1px 7px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.card-flag-cve {
+  color: #fca5a5;
+  background: #450a0a;
+  border-color: #991b1b;
+}
+
 .card-delete {
   background: none;
   border: none;

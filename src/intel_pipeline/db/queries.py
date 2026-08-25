@@ -1169,3 +1169,222 @@ def mark_article_categorized(
     with conn.cursor() as cur:
         cur.execute(query, (categories_json, reviewed, article_id))
     conn.commit()
+
+
+# ---------------------------------------------------------------------------
+# UI: per-IOC provenance, structured feeds, and enriched CVEs
+# ---------------------------------------------------------------------------
+
+
+def get_article_rich_indicators(
+    conn: psycopg.Connection, article_id: int
+) -> list[dict]:
+    """Per-IOC records for one article with all provenance joined in.
+
+    Each row carries the per-article confidence + defang flag, cross-source
+    corroboration counts, CVE enrichment (EPSS/CVSS/KEV), and any structured
+    feed labels. Everything keys off the shared ``indicators.id``, so a CVE
+    that is article-mentioned AND feed-sourced AND EPSS/KEV-enriched surfaces
+    in a single labeled, linkable row.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT
+                i.ioc_type AS type,
+                i.value,
+                ai.defanged,
+                ai.confidence,
+                (SELECT COUNT(*) FROM article_indicators x
+                   WHERE x.indicator_id = i.id)          AS article_count,
+                (SELECT COUNT(DISTINCT x.source_id)
+                   FROM article_indicators x
+                   WHERE x.indicator_id = i.id)          AS source_count,
+                ce.epss,
+                ce.epss_percentile,
+                ce.cvss_score,
+                ce.cvss_severity,
+                ce.in_kev,
+                COALESCE(
+                    (SELECT json_agg(json_build_object(
+                                'feed', fi.feed_name,
+                                'malware', fi.malware,
+                                'threat_type', fi.threat_type,
+                                'reference', fi.reference))
+                       FROM feed_indicators fi
+                      WHERE fi.indicator_id = i.id),
+                    '[]'::json)                          AS feeds
+            FROM article_indicators ai
+            JOIN indicators i ON i.id = ai.indicator_id
+            LEFT JOIN cve_enrichment ce
+                   ON i.ioc_type = 'cve' AND ce.cve = i.value
+            WHERE ai.article_id = %s
+            ORDER BY ai.confidence DESC, i.ioc_type, i.value
+            """,
+            (article_id,),
+        )
+        return cur.fetchall()
+
+
+def get_article_for_export(
+    conn: psycopg.Connection, article_id: int
+) -> dict | None:
+    """One article shaped for STIX export (as the batch export selects)."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT a.id, a.url, a.canonical_url, a.title, a.summary,
+                   a.published_at, a.indicators_json, a.categories_json,
+                   s.name AS source_name
+            FROM articles a
+            LEFT JOIN sources s ON s.id = a.source_id
+            WHERE a.id = %s
+            """,
+            (article_id,),
+        )
+        return cur.fetchone()
+
+
+def get_feed_summary(conn: psycopg.Connection) -> list[dict]:
+    """Per-feed counts of structured-feed indicators."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT feed_name,
+                   COUNT(*)          AS indicator_count,
+                   MAX(last_seen_at) AS last_seen_at
+            FROM feed_indicators
+            GROUP BY feed_name
+            ORDER BY indicator_count DESC
+            """
+        )
+        return cur.fetchall()
+
+
+def list_feed_indicators(
+    conn: psycopg.Connection,
+    feed_name: str | None = None,
+    ioc_type: str | None = None,
+    q: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> dict:
+    """Paginated structured-feed IOCs, each with how many of our own articles
+    also cite it (article_count > 0 means the feed IOC is corroborated)."""
+    conditions: list[str] = []
+    params: list = []
+    if feed_name:
+        conditions.append("fi.feed_name = %s")
+        params.append(feed_name)
+    if ioc_type:
+        conditions.append("i.ioc_type = %s")
+        params.append(ioc_type)
+    if q and q.strip():
+        conditions.append("i.value ILIKE %s")
+        params.append(f"%{q.strip()}%")
+    where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
+
+    with conn.cursor() as cur:
+        cur.execute(
+            f"""
+            SELECT COUNT(*) AS total
+            FROM feed_indicators fi
+            JOIN indicators i ON i.id = fi.indicator_id
+            {where}
+            """,
+            params,
+        )
+        total = cur.fetchone()["total"]
+        cur.execute(
+            f"""
+            SELECT i.ioc_type AS type, i.value, fi.feed_name, fi.malware,
+                   fi.threat_type, fi.confidence, fi.reference, fi.tags_json,
+                   fi.last_seen_at,
+                   (SELECT COUNT(*) FROM article_indicators ai
+                      WHERE ai.indicator_id = i.id)          AS article_count
+            FROM feed_indicators fi
+            JOIN indicators i ON i.id = fi.indicator_id
+            {where}
+            ORDER BY article_count DESC, fi.last_seen_at DESC
+            LIMIT %s OFFSET %s
+            """,
+            params + [limit, offset],
+        )
+        rows = cur.fetchall()
+    return {"total": total, "rows": rows}
+
+
+def list_enriched_cves(
+    conn: psycopg.Connection,
+    q: str | None = None,
+    kev_only: bool = False,
+    limit: int = 50,
+    offset: int = 0,
+) -> dict:
+    """Paginated enriched CVEs, highest risk first (KEV, then EPSS). Each row
+    is labeled with how many of our articles mention it and whether it also
+    arrived from a structured feed (e.g. CISA KEV)."""
+    conditions: list[str] = []
+    params: list = []
+    if q and q.strip():
+        conditions.append("ce.cve ILIKE %s")
+        params.append(f"%{q.strip()}%")
+    if kev_only:
+        conditions.append("ce.in_kev = TRUE")
+    where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
+
+    with conn.cursor() as cur:
+        cur.execute(
+            f"SELECT COUNT(*) AS total FROM cve_enrichment ce {where}", params
+        )
+        total = cur.fetchone()["total"]
+        cur.execute(
+            f"""
+            SELECT ce.cve, ce.epss, ce.epss_percentile, ce.cvss_score,
+                   ce.cvss_severity, ce.in_kev, ce.updated_at,
+                   (SELECT COUNT(*) FROM article_indicators ai
+                      JOIN indicators i ON i.id = ai.indicator_id
+                      WHERE i.ioc_type = 'cve' AND i.value = ce.cve)
+                     AS article_count,
+                   EXISTS(SELECT 1 FROM feed_indicators fi
+                      JOIN indicators i ON i.id = fi.indicator_id
+                      WHERE i.ioc_type = 'cve' AND i.value = ce.cve)
+                     AS from_feed
+            FROM cve_enrichment ce
+            {where}
+            ORDER BY ce.in_kev DESC, ce.epss DESC NULLS LAST
+            LIMIT %s OFFSET %s
+            """,
+            params + [limit, offset],
+        )
+        rows = cur.fetchall()
+    return {"total": total, "rows": rows}
+
+
+def get_indicator_articles(
+    conn: psycopg.Connection,
+    ioc_type: str,
+    value: str,
+    limit: int = 25,
+) -> list[dict]:
+    """Articles that cite a given IOC (its provenance / corroboration list).
+
+    Powers the feed-IOC and CVE drill-downs: "which of our articles mention
+    this indicator?"
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT a.id, a.title, a.url, a.published_at,
+                   s.name AS source_name, ai.confidence
+            FROM article_indicators ai
+            JOIN indicators i ON i.id = ai.indicator_id
+            JOIN articles a ON a.id = ai.article_id
+            LEFT JOIN sources s ON s.id = a.source_id
+            WHERE i.ioc_type = %s AND i.value = %s
+            ORDER BY a.published_at DESC NULLS LAST
+            LIMIT %s
+            """,
+            (ioc_type, value, limit),
+        )
+        return cur.fetchall()

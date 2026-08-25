@@ -2,6 +2,8 @@ import './Sidebar.css'
 
 const NAV = [
   { id: 'feed',      icon: '⚡', label: 'Feed' },
+  { id: 'cves',      icon: '🛡', label: 'CVEs' },
+  { id: 'feeds',     icon: '🗃', label: 'IOC Feeds' },
   { id: 'sources',   icon: '📡', label: 'Sources' },
   { id: 'ops',       icon: '⚙️',  label: 'Pipeline' },
   { id: 'dashboard', icon: '📊', label: 'Dashboard' },

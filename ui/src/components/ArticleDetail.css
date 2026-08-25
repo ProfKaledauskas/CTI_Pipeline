@@ -171,3 +171,54 @@
   white-space: nowrap;
   max-width: 400px;
 }
+
+/* ── Per-IOC indicator table (confidence + provenance) ── */
+.section-count {
+  font-size: 11px;
+  color: var(--text3);
+  font-weight: 500;
+  margin-left: 4px;
+}
+
+.detail-export {
+  margin-left: auto;
+  text-decoration: none;
+}
+.detail-export:hover { text-decoration: none; }
+
+.ioc-table {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ioc-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.ioc-row:hover { border-color: var(--border2); }
+
+.ioc-value {
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 12px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1;
+}
+
+.ioc-badges {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.ioc-row .conf { flex-shrink: 0; margin-left: 4px; }

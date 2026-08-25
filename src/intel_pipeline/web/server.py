@@ -15,7 +15,7 @@ from typing import Optional
 
 import psycopg
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -23,11 +23,20 @@ from .. import config
 from ..analysis.categories import extract_category_snippets
 from ..db import get_connection
 from ..db.queries import (
+    get_article_for_export,
+    get_article_indicators,
+    get_article_rich_indicators,
     get_cited_domains,
+    get_feed_summary,
+    get_indicator_articles,
+    get_indicator_stats,
+    list_enriched_cves,
+    list_feed_indicators,
     mark_article_categorized,
     purge_discards,
     set_source_priority,
 )
+from ..stix_export import article_to_bundle
 from ..utils import base_url_from_url, domain_from_url, normalize_url
 
 logger = logging.getLogger(__name__)
@@ -611,6 +620,21 @@ def get_article(article_id: int):
         if article.get(dt_field):
             article[dt_field] = article[dt_field].isoformat()
 
+    # Per-IOC records with confidence, corroboration, CVE enrichment and feed
+    # provenance — the normalized indicators view the flat blob can't express.
+    try:
+        with _get_conn() as conn:
+            article["rich_indicators"] = get_article_rich_indicators(
+                conn, article_id
+            )
+    except Exception as exc:
+        logger.warning(
+            "Could not load rich indicators for article %s: %s",
+            article_id,
+            exc,
+        )
+        article["rich_indicators"] = []
+
     return article
 
 
@@ -1120,6 +1144,172 @@ def get_stats():
         raise HTTPException(status_code=500, detail="Database error")
 
     return dict(row)
+
+
+# ── STIX export / structured feeds / enriched CVEs ──────────────────────────
+
+
+@app.get("/api/articles/{article_id}/stix")
+def export_article_stix(article_id: int):
+    """Build and download a STIX 2.1 bundle for one article (the file-export
+    button). Confidence is boosted by cross-source corroboration, matching the
+    background export worker."""
+    try:
+        with _get_conn() as conn:
+            article = get_article_for_export(conn, article_id)
+            if article is None:
+                raise HTTPException(
+                    status_code=404, detail="Article not found"
+                )
+            # Rich IOCs with corroboration-boosted confidence for OpenCTI.
+            records = get_article_indicators(conn, article_id)
+            for rec in records:
+                stats = get_indicator_stats(conn, rec["type"], rec["value"])
+                extra = max(0, (stats["source_count"] if stats else 1) - 1)
+                rec["confidence"] = min(100, rec["confidence"] + extra * 5)
+            article["iocs"] = records
+        bundle = article_to_bundle(article)
+        payload = bundle.serialize(pretty=True)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("STIX export failed for article %s: %s", article_id, exc)
+        raise HTTPException(status_code=500, detail="Export failed")
+
+    filename = f"article-{article_id}-stix.json"
+    return Response(
+        content=payload,
+        media_type="application/json",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"'
+        },
+    )
+
+
+@app.get("/api/feeds")
+def list_feeds():
+    """Summary of structured IOC feeds (CISA KEV, abuse.ch, Spamhaus, ...):
+    per-feed indicator counts and freshness."""
+    try:
+        with _get_conn() as conn:
+            rows = get_feed_summary(conn)
+    except Exception as exc:
+        logger.error("DB error listing feeds: %s", exc)
+        raise HTTPException(status_code=500, detail="Database error")
+    out = []
+    for r in rows:
+        item = dict(r)
+        if item.get("last_seen_at"):
+            item["last_seen_at"] = item["last_seen_at"].isoformat()
+        out.append(item)
+    return out
+
+
+@app.get("/api/feeds/indicators")
+def list_feed_iocs(
+    feed: Optional[str] = Query(None, description="Filter by feed name"),
+    type: Optional[str] = Query(None, description="Filter by IOC type"),
+    q: Optional[str] = Query(None, description="Substring match on value"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+):
+    """Structured-feed IOCs. ``article_count`` > 0 means the IOC is also cited
+    in our own articles (corroborated)."""
+    offset = (page - 1) * page_size
+    try:
+        with _get_conn() as conn:
+            result = list_feed_indicators(
+                conn,
+                feed_name=feed,
+                ioc_type=type,
+                q=q,
+                limit=page_size,
+                offset=offset,
+            )
+    except Exception as exc:
+        logger.error("DB error listing feed indicators: %s", exc)
+        raise HTTPException(status_code=500, detail="Database error")
+
+    rows = []
+    for r in result["rows"]:
+        item = dict(r)
+        if item.get("last_seen_at"):
+            item["last_seen_at"] = item["last_seen_at"].isoformat()
+        if item.get("tags_json"):
+            try:
+                item["tags"] = json.loads(item["tags_json"])
+            except (json.JSONDecodeError, TypeError):
+                item["tags"] = []
+        else:
+            item["tags"] = []
+        item.pop("tags_json", None)
+        rows.append(item)
+    return {
+        "total": result["total"],
+        "page": page,
+        "page_size": page_size,
+        "indicators": rows,
+    }
+
+
+@app.get("/api/cves")
+def list_cves(
+    q: Optional[str] = Query(None, description="Substring match on CVE id"),
+    kev_only: bool = Query(False, description="Only CISA KEV CVEs"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+):
+    """Enriched CVEs, highest risk first (KEV, then EPSS). Each is labeled with
+    how many articles mention it and whether it also came from a feed."""
+    offset = (page - 1) * page_size
+    try:
+        with _get_conn() as conn:
+            result = list_enriched_cves(
+                conn,
+                q=q,
+                kev_only=kev_only,
+                limit=page_size,
+                offset=offset,
+            )
+    except Exception as exc:
+        logger.error("DB error listing CVEs: %s", exc)
+        raise HTTPException(status_code=500, detail="Database error")
+
+    rows = []
+    for r in result["rows"]:
+        item = dict(r)
+        if item.get("updated_at"):
+            item["updated_at"] = item["updated_at"].isoformat()
+        rows.append(item)
+    return {
+        "total": result["total"],
+        "page": page,
+        "page_size": page_size,
+        "cves": rows,
+    }
+
+
+@app.get("/api/indicators/articles")
+def indicator_articles(
+    type: str = Query(..., description="IOC type, e.g. 'cve', 'ip4'"),
+    value: str = Query(..., description="IOC value"),
+    limit: int = Query(25, ge=1, le=100),
+):
+    """Articles that cite a given IOC — the drill-down behind a feed IOC or a
+    CVE ('which of our articles mention this?')."""
+    try:
+        with _get_conn() as conn:
+            rows = get_indicator_articles(conn, type, value, limit=limit)
+    except Exception as exc:
+        logger.error("DB error fetching indicator articles: %s", exc)
+        raise HTTPException(status_code=500, detail="Database error")
+    out = []
+    for r in rows:
+        item = dict(r)
+        if item.get("published_at"):
+            item["published_at"] = item["published_at"].isoformat()
+        out.append(item)
+    return out
 
 
 # ── SPA catch-all (must be LAST so API routes match first) ──────────────────

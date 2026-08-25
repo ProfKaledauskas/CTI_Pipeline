@@ -30,6 +30,10 @@ export default function ArticleCard({ article: a, selected, onSelect, onDelete, 
   ]
 
   const source = a.source_name || a.source_domain || 'Unknown'
+  const iocCount =
+    (ind.cves?.length || 0) + (ind.ips?.length || 0) +
+    (ind.hashes?.length || 0) + (ind.domains?.length || 0) +
+    (ind.urls?.length || 0)
 
   return (
     <div className={`article-card ${selected ? 'selected' : ''}`} onClick={onSelect}>
@@ -37,6 +41,12 @@ export default function ArticleCard({ article: a, selected, onSelect, onDelete, 
         <span className={`dot dot-${a.status}`} />
         <span className="card-source">{source}</span>
         <span className="card-date">{dateStr}</span>
+        {ind.cves?.length > 0 && (
+          <span className="card-flag card-flag-cve" title={`${ind.cves.length} CVE(s)`}>🛡 {ind.cves.length}</span>
+        )}
+        {iocCount > 0 && (
+          <span className="card-flag" title={`${iocCount} indicators`}>{iocCount} IOC</span>
+        )}
         <button
           className="card-delete"
           title="Delete"

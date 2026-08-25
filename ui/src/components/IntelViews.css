@@ -1,0 +1,190 @@
+/* Shared styles for the CVEs and IOC Feeds tabs. */
+
+.intel-view {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 20px 24px;
+  overflow: hidden;
+}
+
+.intel-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+.intel-title { font-size: 18px; font-weight: 600; color: var(--text); }
+.intel-sub { font-size: 12px; color: var(--text2); margin-top: 2px; }
+.intel-count { font-size: 12px; color: var(--text2); white-space: nowrap; }
+
+.intel-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.intel-search {
+  flex: 1;
+  max-width: 320px;
+  background: var(--surface);
+  border: 1px solid var(--border2);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  padding: 7px 10px;
+  outline: none;
+}
+.intel-search:focus { border-color: var(--accent2); }
+.intel-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text2);
+  user-select: none;
+}
+
+.intel-table-wrap {
+  flex: 1;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.intel-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.intel-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  text-align: left;
+  padding: 9px 12px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text3);
+  background: var(--surface2);
+  border-bottom: 1px solid var(--border2);
+  white-space: nowrap;
+}
+.intel-table tbody td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+.intel-table tbody tr:hover td { background: var(--surface2); }
+.intel-table tr.row-open td { background: var(--surface2); }
+
+.intel-table .mono {
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  color: var(--text);
+}
+.intel-table .ioc-cell {
+  max-width: 380px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.intel-table .dim { color: var(--text3); }
+
+.epss { font-variant-numeric: tabular-nums; font-weight: 600; }
+.epss-hi  { color: var(--red); }
+.epss-mid { color: var(--yellow); }
+.epss-lo  { color: var(--text2); }
+
+.link-btn {
+  background: none;
+  border: none;
+  color: var(--accent2);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 0;
+}
+.link-btn:hover { text-decoration: underline; }
+
+.intel-empty {
+  text-align: center;
+  color: var(--text3);
+  padding: 32px !important;
+}
+
+.intel-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding-top: 12px;
+}
+.page-info { font-size: 12px; color: var(--text2); }
+
+/* ── Feeds tab: left rail + main ── */
+.intel-view-feeds .feeds-body {
+  flex: 1;
+  display: flex;
+  gap: 14px;
+  min-height: 0;
+}
+.feeds-rail {
+  width: 190px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+}
+.feed-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text2);
+  text-align: left;
+}
+.feed-pill:hover { border-color: var(--border2); color: var(--text); }
+.feed-pill.active {
+  background: var(--surface2);
+  border-color: var(--accent);
+  color: var(--text);
+}
+.feed-name { font-weight: 500; text-transform: capitalize; }
+.feed-num { font-size: 11px; color: var(--text3); font-variant-numeric: tabular-nums; }
+.feeds-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* ── IOC → articles drill-down ── */
+.drill-row td { background: var(--bg) !important; padding: 10px 16px !important; }
+.drill-loading, .drill-empty {
+  font-size: 12px;
+  color: var(--text3);
+  padding: 6px 0;
+}
+.drill-list { display: flex; flex-direction: column; gap: 6px; }
+.drill-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.drill-source { color: var(--text3); min-width: 120px; }
+.drill-title {
+  color: var(--accent2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.drill-date { color: var(--text3); white-space: nowrap; }
+.drill-conf { color: var(--text3); font-variant-numeric: tabular-nums; }
