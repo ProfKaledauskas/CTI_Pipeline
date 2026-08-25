@@ -218,3 +218,35 @@
 .conf-pill-hi  { background: #052e16; color: #86efac; border: 1px solid #166534; }
 .conf-pill-mid { background: #422006; color: #fcd34d; border: 1px solid #a16207; }
 .conf-pill-lo  { background: var(--surface2); color: var(--text2); border: 1px solid var(--border2); }
+
+/* ── Incidents tab ── */
+.incident-title {
+  font-weight: 500;
+  color: var(--text);
+  max-width: 380px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cell-chips { display: flex; flex-wrap: wrap; gap: 3px; }
+.incident-detail { display: flex; flex-direction: column; gap: 10px; }
+.incident-iocs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.incident-iocs-label {
+  font-size: 11px;
+  color: var(--text3);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.incident-ioc {
+  font-size: 11px;
+  color: var(--text2);
+  background: var(--surface);
+  border: 1px solid var(--border2);
+  border-radius: var(--radius-sm);
+  padding: 1px 6px;
+}

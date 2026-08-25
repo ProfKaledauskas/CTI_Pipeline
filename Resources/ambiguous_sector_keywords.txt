@@ -1,0 +1,29 @@
+# Bare sector keywords that are common words with broad non-sector meanings.
+# These are dropped from sector matching to cut false positives; each affected
+# sector keeps more specific multi-word variants (e.g. "oil and gas", "electric
+# utility", "law enforcement", "satellite communications") so real mentions
+# still match. One keyword per line, case-insensitive. Edit freely.
+#
+# Energy: "gas" (tear gas, gas prices), "oil" (oil prices), "utility" (utility
+# bill/function). Kept: oil and gas, natural gas, gas/oil pipeline, electric
+# utility, power grid, refinery, opec, lng, coal, scada, ...
+gas
+oil
+utility
+# Communications: "carrier" (aircraft/insurance carrier), "satellite" (office,
+# imagery), "att" (ambiguous token). Kept: telecom, isp, broadband, 5g, dns,
+# satellite communications, cell tower, submarine cable, ...
+carrier
+satellite
+att
+# Emergency Services: "police"/"rescue" appear in most crime/incident news.
+# Kept: law enforcement, police department, fire department, ems, 911, fema,
+# search and rescue, ...
+police
+rescue
+# Commercial Facilities: "arena" (political/public arena). Kept: retail, hotel,
+# casino, stadium, sports venue, ...
+arena
+# Chemical: "chemical" (chemical weapon/attack/reaction). Kept: chemical plant,
+# chemical facility, chemical manufacturer, petrochemical, hazmat, chlorine, ...
+chemical

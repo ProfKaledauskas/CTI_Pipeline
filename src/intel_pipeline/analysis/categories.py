@@ -4,6 +4,7 @@ from pathlib import Path
 
 from ..config import (
     AMBIGUOUS_ALIASES_FILE,
+    AMBIGUOUS_SECTOR_KEYWORDS_FILE,
     MIN_ALIAS_LENGTH,
     MITRE_BUNDLE_MAX_AGE_DAYS,
     MITRE_BUNDLE_PATH,
@@ -71,6 +72,7 @@ SECTOR_KEYWORDS: dict[str, list[str]] = {
         "telefonica",
         "cell tower",
         "satellite",
+        "satellite communications",
         "communications network",
         "internet infrastructure",
         "dns",
@@ -82,7 +84,8 @@ SECTOR_KEYWORDS: dict[str, list[str]] = {
     "Critical Manufacturing": [
         "critical manufacturing",
         "steel mill",
-        "iron",
+        "iron ore",
+        "iron and steel",
         "aluminum",
         "primary metal",
         "machinery manufacturer",
@@ -137,6 +140,7 @@ SECTOR_KEYWORDS: dict[str, list[str]] = {
         "fire department",
         "fire service",
         "police",
+        "police department",
         "law enforcement",
         "ems",
         "emergency medical",
@@ -830,8 +834,30 @@ def _build_pattern(terms: list[str]) -> re.Pattern:
     )
 
 
+def _load_ambiguous_sector_keywords() -> frozenset[str]:
+    path = Path(AMBIGUOUS_SECTOR_KEYWORDS_FILE)
+    if not path.exists():
+        return frozenset()
+    return frozenset(t.strip().lower() for t in load_nonempty_lines(path))
+
+
+_AMBIGUOUS_SECTOR_KEYWORDS = _load_ambiguous_sector_keywords()
+
+
+def _match_sector_terms(sector: str, keywords: list[str]) -> list[str]:
+    """Drop bare common-word keywords (gas, oil, police, ...) from a sector's
+    match list to cut false positives. Never empties a sector: if every term
+    were ambiguous, the original list is kept."""
+    kept = [
+        kw for kw in keywords
+        if kw.lower() not in _AMBIGUOUS_SECTOR_KEYWORDS
+    ]
+    return kept or keywords
+
+
 _SECTOR_PATTERNS: dict[str, re.Pattern] = {
-    sector: _build_pattern(kws) for sector, kws in SECTOR_KEYWORDS.items()
+    sector: _build_pattern(_match_sector_terms(sector, kws))
+    for sector, kws in SECTOR_KEYWORDS.items()
 }
 
 _COUNTRY_PATTERNS: dict[str, re.Pattern] = {

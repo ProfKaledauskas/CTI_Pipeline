@@ -198,6 +198,26 @@ def init_db(conn: psycopg.Connection) -> None:
         in_kev BOOLEAN NOT NULL DEFAULT FALSE,
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+
+    -- Incidents: clusters of articles describing the same event/campaign,
+    -- formed by union-find over shared IOCs and actor+CVE overlap in a time
+    -- window. Summary fields are recomputed by the clustering job.
+    CREATE TABLE IF NOT EXISTS incidents (
+        id BIGSERIAL PRIMARY KEY,
+        article_count INTEGER NOT NULL DEFAULT 0,
+        source_count INTEGER NOT NULL DEFAULT 0,
+        first_seen_at TIMESTAMPTZ,
+        last_seen_at TIMESTAMPTZ,
+        title TEXT,
+        top_actors_json TEXT,
+        top_cves_json TEXT,
+        key_iocs_json TEXT,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    ALTER TABLE articles ADD COLUMN IF NOT EXISTS incident_id BIGINT
+        REFERENCES incidents(id) ON DELETE SET NULL;
+    CREATE INDEX IF NOT EXISTS idx_articles_incident
+        ON articles(incident_id);
     """
 
     with conn.cursor() as cur:
@@ -400,6 +420,44 @@ def upsert_cve_enrichment(
             )
     conn.commit()
     return len(records)
+
+
+def get_cves_needing_cvss(
+    conn: psycopg.Connection, limit: int
+) -> list[str]:
+    """CVEs we already track that still lack a CVSS score — the NVD trickle
+    queue, highest-risk first (KEV, then EPSS)."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT cve FROM cve_enrichment
+            WHERE cvss_score IS NULL
+            ORDER BY in_kev DESC, epss DESC NULLS LAST
+            LIMIT %s
+            """,
+            (limit,),
+        )
+        return [r["cve"] for r in cur.fetchall()]
+
+
+def update_cve_cvss(
+    conn: psycopg.Connection,
+    cve: str,
+    cvss_score: float | None,
+    cvss_severity: str | None,
+) -> None:
+    """Write only the CVSS columns for a CVE, leaving EPSS/KEV untouched
+    (the general upsert overwrites in_kev, which CVSS-only must not)."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE cve_enrichment
+            SET cvss_score = %s, cvss_severity = %s, updated_at = NOW()
+            WHERE cve = %s
+            """,
+            (cvss_score, cvss_severity, cve),
+        )
+    conn.commit()
 
 
 def get_indicator_stats(
@@ -1395,5 +1453,65 @@ def get_indicator_articles(
             LIMIT %s
             """,
             (ioc_type, value, limit),
+        )
+        return cur.fetchall()
+
+
+# ---------------------------------------------------------------------------
+# Incidents (article clusters)
+# ---------------------------------------------------------------------------
+
+
+def list_incidents(
+    conn: psycopg.Connection, limit: int = 50, offset: int = 0
+) -> dict:
+    """Paginated incident clusters, largest (most articles) first."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT COUNT(*) AS total FROM incidents")
+        total = cur.fetchone()["total"]
+        cur.execute(
+            """
+            SELECT id, article_count, source_count, first_seen_at,
+                   last_seen_at, title, top_actors_json, top_cves_json,
+                   key_iocs_json
+            FROM incidents
+            ORDER BY article_count DESC, last_seen_at DESC NULLS LAST
+            LIMIT %s OFFSET %s
+            """,
+            (limit, offset),
+        )
+        rows = cur.fetchall()
+    return {"total": total, "rows": rows}
+
+
+def get_incident(conn: psycopg.Connection, incident_id: int) -> dict | None:
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT id, article_count, source_count, first_seen_at,
+                   last_seen_at, title, top_actors_json, top_cves_json,
+                   key_iocs_json, updated_at
+            FROM incidents WHERE id = %s
+            """,
+            (incident_id,),
+        )
+        return cur.fetchone()
+
+
+def get_incident_articles(
+    conn: psycopg.Connection, incident_id: int
+) -> list[dict]:
+    """Articles belonging to one incident, newest first."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT a.id, a.title, a.url, a.canonical_url, a.published_at,
+                   a.status, s.name AS source_name
+            FROM articles a
+            LEFT JOIN sources s ON s.id = a.source_id
+            WHERE a.incident_id = %s
+            ORDER BY a.published_at DESC NULLS LAST, a.id DESC
+            """,
+            (incident_id,),
         )
         return cur.fetchall()

@@ -28,10 +28,13 @@ from ..db.queries import (
     get_article_rich_indicators,
     get_cited_domains,
     get_feed_summary,
+    get_incident,
+    get_incident_articles,
     get_indicator_articles,
     get_indicator_stats,
     list_enriched_cves,
     list_feed_indicators,
+    list_incidents,
     mark_article_categorized,
     purge_discards,
     set_source_priority,
@@ -1159,26 +1162,38 @@ def get_stats():
 # ── STIX export / structured feeds / enriched CVEs ──────────────────────────
 
 
+def _build_article_bundle(conn, article_id: int):
+    """STIX 2.1 bundle for one article, or None if it doesn't exist. IOC
+    confidence is boosted by cross-source corroboration, as the worker does."""
+    article = get_article_for_export(conn, article_id)
+    if article is None:
+        return None
+    records = get_article_indicators(conn, article_id)
+    for rec in records:
+        stats = get_indicator_stats(conn, rec["type"], rec["value"])
+        extra = max(0, (stats["source_count"] if stats else 1) - 1)
+        rec["confidence"] = min(100, rec["confidence"] + extra * 5)
+    article["iocs"] = records
+    return article_to_bundle(article)
+
+
+def _stix_download(payload: str, filename: str) -> Response:
+    return Response(
+        content=payload,
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @app.get("/api/articles/{article_id}/stix")
 def export_article_stix(article_id: int):
     """Build and download a STIX 2.1 bundle for one article (the file-export
-    button). Confidence is boosted by cross-source corroboration, matching the
-    background export worker."""
+    button)."""
     try:
         with _get_conn() as conn:
-            article = get_article_for_export(conn, article_id)
-            if article is None:
-                raise HTTPException(
-                    status_code=404, detail="Article not found"
-                )
-            # Rich IOCs with corroboration-boosted confidence for OpenCTI.
-            records = get_article_indicators(conn, article_id)
-            for rec in records:
-                stats = get_indicator_stats(conn, rec["type"], rec["value"])
-                extra = max(0, (stats["source_count"] if stats else 1) - 1)
-                rec["confidence"] = min(100, rec["confidence"] + extra * 5)
-            article["iocs"] = records
-        bundle = article_to_bundle(article)
+            bundle = _build_article_bundle(conn, article_id)
+        if bundle is None:
+            raise HTTPException(status_code=404, detail="Article not found")
         payload = bundle.serialize(pretty=True)
     except HTTPException:
         raise
@@ -1186,14 +1201,93 @@ def export_article_stix(article_id: int):
         logger.error("STIX export failed for article %s: %s", article_id, exc)
         raise HTTPException(status_code=500, detail="Export failed")
 
-    filename = f"article-{article_id}-stix.json"
-    return Response(
-        content=payload,
-        media_type="application/json",
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"'
-        },
-    )
+    return _stix_download(payload, f"article-{article_id}-stix.json")
+
+
+@app.get("/api/stix")
+def export_stix_multi(
+    ids: Optional[str] = Query(
+        None, description="Comma-separated article ids to bundle"
+    ),
+    status: Optional[str] = Query("enriched", description="Status filter"),
+    topic: Optional[str] = Query(None, description="Intel topic filter"),
+    source_id: Optional[int] = Query(None, description="Source filter"),
+    date_from: Optional[date] = Query(None),
+    date_to: Optional[date] = Query(None),
+    limit: int = Query(200, ge=1, le=1000),
+):
+    """Export many articles as one merged STIX 2.1 bundle. Target either an
+    explicit ``ids`` list or a filter (status/topic/source/date). Duplicate
+    STIX objects (shared author, vulnerabilities, IOCs) are deduped by id."""
+    article_ids: list[int] = []
+    if ids:
+        for part in ids.split(","):
+            part = part.strip()
+            if part.isdigit():
+                article_ids.append(int(part))
+        if not article_ids:
+            raise HTTPException(status_code=400, detail="No valid ids")
+        article_ids = article_ids[:limit]
+    else:
+        conditions = ["canonical_id IS NULL"]
+        params: list = []
+        if status:
+            conditions.append("status = %s")
+            params.append(status)
+        if topic and topic.strip():
+            conditions.append("topics_json::jsonb @> %s::jsonb")
+            params.append(json.dumps([topic.strip()]))
+        if source_id:
+            conditions.append("source_id = %s")
+            params.append(source_id)
+        if date_from:
+            conditions.append("published_at >= %s")
+            params.append(date_from)
+        if date_to:
+            conditions.append("published_at < %s + interval '1 day'")
+            params.append(date_to)
+        where = " AND ".join(conditions)
+        sql = (
+            f"SELECT id FROM articles WHERE {where} "
+            f"ORDER BY id LIMIT %s"
+        )
+        try:
+            with _get_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(sql, params + [limit])
+                    article_ids = [r["id"] for r in cur.fetchall()]
+        except Exception as exc:
+            logger.error("DB error selecting STIX targets: %s", exc)
+            raise HTTPException(status_code=500, detail="Database error")
+
+    if not article_ids:
+        raise HTTPException(
+            status_code=404, detail="No articles match the selection"
+        )
+
+    # Merge every article's objects into one bundle, de-duplicating by STIX id.
+    merged: dict = {}
+    try:
+        with _get_conn() as conn:
+            for aid in article_ids:
+                bundle = _build_article_bundle(conn, aid)
+                if bundle is None:
+                    continue
+                for obj in bundle.objects:
+                    merged.setdefault(obj.id, obj)
+    except Exception as exc:
+        logger.error("STIX multi-export failed: %s", exc)
+        raise HTTPException(status_code=500, detail="Export failed")
+
+    if not merged:
+        raise HTTPException(status_code=404, detail="Nothing to export")
+
+    import stix2
+
+    bundle = stix2.Bundle(objects=list(merged.values()), allow_custom=True)
+    payload = bundle.serialize(pretty=True)
+    fname = f"stix-bundle-{len(article_ids)}-articles.json"
+    return _stix_download(payload, fname)
 
 
 @app.get("/api/feeds")
@@ -1319,6 +1413,75 @@ def indicator_articles(
         if item.get("published_at"):
             item["published_at"] = item["published_at"].isoformat()
         out.append(item)
+    return out
+
+
+# ── Incidents (article clusters) ────────────────────────────────────────────
+
+
+def _parse_incident_json(item: dict) -> dict:
+    for field in ("top_actors_json", "top_cves_json", "key_iocs_json"):
+        key = field.replace("_json", "")
+        if item.get(field):
+            try:
+                item[key] = json.loads(item[field])
+            except (json.JSONDecodeError, TypeError):
+                item[key] = []
+        else:
+            item[key] = []
+        item.pop(field, None)
+    for dt_field in ("first_seen_at", "last_seen_at", "updated_at"):
+        if item.get(dt_field):
+            item[dt_field] = item[dt_field].isoformat()
+    return item
+
+
+@app.get("/api/incidents")
+def list_incidents_endpoint(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+):
+    """Incident clusters (same event/campaign), largest first."""
+    offset = (page - 1) * page_size
+    try:
+        with _get_conn() as conn:
+            result = list_incidents(conn, limit=page_size, offset=offset)
+    except Exception as exc:
+        logger.error("DB error listing incidents: %s", exc)
+        raise HTTPException(status_code=500, detail="Database error")
+    return {
+        "total": result["total"],
+        "page": page,
+        "page_size": page_size,
+        "incidents": [_parse_incident_json(dict(r)) for r in result["rows"]],
+    }
+
+
+@app.get("/api/incidents/{incident_id}")
+def get_incident_endpoint(incident_id: int):
+    """One incident with its member articles."""
+    try:
+        with _get_conn() as conn:
+            incident = get_incident(conn, incident_id)
+            if incident is None:
+                raise HTTPException(
+                    status_code=404, detail="Incident not found"
+                )
+            articles = get_incident_articles(conn, incident_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("DB error fetching incident %s: %s", incident_id, exc)
+        raise HTTPException(status_code=500, detail="Database error")
+
+    out = _parse_incident_json(dict(incident))
+    art_list = []
+    for r in articles:
+        a = dict(r)
+        if a.get("published_at"):
+            a["published_at"] = a["published_at"].isoformat()
+        art_list.append(a)
+    out["articles"] = art_list
     return out
 
 

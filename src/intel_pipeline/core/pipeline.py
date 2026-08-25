@@ -46,6 +46,7 @@ from ..analysis import (
     indicators_to_blob,
 )
 from ..analysis.categories import extract_categories
+from ..analysis.incidents import cluster_incidents
 from ..analysis.topics import classify_topics, is_intel_relevant
 from ..collectors import build_collectors, collect_all
 from ..config import (
@@ -56,6 +57,8 @@ from ..config import (
     FEED_FETCH_INTERVAL_SECONDS,
     FEED_FILE,
     IMPERSONATE,
+    INCIDENT_CLUSTERING_ENABLED,
+    INCIDENT_INTERVAL_SECONDS,
     IOC_FEED_INTERVAL_SECONDS,
     IOC_FEEDS_ENABLED,
     MIN_ARTICLE_LENGTH,
@@ -94,7 +97,7 @@ from ..db import (
     upsert_endpoint,
     upsert_source,
 )
-from ..enrichment import enrich_cves
+from ..enrichment import enrich_cves, enrich_nvd_cvss
 from ..export import build_exporter, export_pending
 from ..http import (
     BrowserFetcher,
@@ -112,6 +115,7 @@ from ..utils import (
     base_url_from_url,
     domain_from_url,
     hamming_distance,
+    is_periodic_digest,
     json_dump,
     json_load_list,
     load_nonempty_lines,
@@ -658,7 +662,14 @@ def _enrich_batch(
                     conn, content_hash, article["id"]
                 )
                 # Fuzzy near-duplicate: the same story reworded across sources.
-                if primary is None and NEAR_DUP_ENABLED:
+                # Skipped for periodic digests (boilerplate fools SimHash).
+                if (
+                    primary is None
+                    and NEAR_DUP_ENABLED
+                    and not is_periodic_digest(
+                        extracted.title or article.get("title")
+                    )
+                ):
                     cve_values = {i.value for i in iocs if i.type == "cve"}
                     near_id = _find_near_duplicate(
                         conn, fingerprint, bands, article["id"], cve_values
@@ -907,8 +918,10 @@ def _ioc_feed_loop(pool, stop_event, interval: int) -> None:
     collectors = build_collectors()
     logger.info("IOC feed loop started (%s collectors)", len(collectors))
     last_run = 0.0
+    last_cluster = 0.0
     while not stop_event.is_set():
-        if last_run == 0.0 or time.monotonic() - last_run >= interval:
+        now = time.monotonic()
+        if last_run == 0.0 or now - last_run >= interval:
             try:
                 total = collect_all(pool, collectors)
                 logger.info("IOC feeds: %s indicators this cycle", total)
@@ -919,7 +932,22 @@ def _ioc_feed_loop(pool, stop_event, interval: int) -> None:
                     enrich_cves(pool)
                 except Exception:
                     logger.exception("CVE enrichment error")
+                # CVSS trickle from NVD (rate-limited; fills in over runs).
+                try:
+                    enrich_nvd_cvss(pool)
+                except Exception:
+                    logger.exception("NVD CVSS enrichment error")
             last_run = time.monotonic()
+        # Incident clustering on its own (slower) cadence.
+        if INCIDENT_CLUSTERING_ENABLED and (
+            last_cluster == 0.0
+            or now - last_cluster >= INCIDENT_INTERVAL_SECONDS
+        ):
+            try:
+                cluster_incidents(pool)
+            except Exception:
+                logger.exception("Incident clustering error")
+            last_cluster = time.monotonic()
         stop_event.wait(min(30, interval))
     logger.info("IOC feed loop stopped")
 

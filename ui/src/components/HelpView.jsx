@@ -100,6 +100,11 @@ export default function HelpView() {
           <p className="help-p">Feed IOCs that our own articles also cite are marked <strong>×N</strong>; clicking it lists those articles. This is the highest-signal data in the platform — an indicator confirmed by both a curated feed and independent reporting.</p>
         </Section>
 
+        <Section title="Incidents Tab">
+          <p className="help-p">The <strong>Incidents</strong> tab groups articles that describe the <strong>same event or campaign</strong>. Clustering uses union-find over shared strong indicators (file hashes, IPs, malicious domains/URLs, crypto wallets) plus shared actor + CVE, only linking articles within a two-week window.</p>
+          <p className="help-p">Each incident shows its article count, how many independent sources covered it, the date span, top actors and CVEs, and the exact IOCs that hold it together. Periodic digests (weekly recaps, Patch Tuesday round-ups) and generic shared services (Telegram, GitHub, Steam) are excluded so they don't merge unrelated stories. Recomputed periodically by the pipeline.</p>
+        </Section>
+
         <Section title="STIX Export">
           <p className="help-p">The <strong>⤓ Export STIX</strong> button on any article downloads a <strong>STIX 2.1</strong> bundle: a Report plus Indicators, Observables, Vulnerabilities, Attack-Patterns, Intrusion-Sets, and their relationships, with deterministic ids so OpenCTI de-duplicates on import. Per-IOC confidence is boosted by cross-source corroboration before export.</p>
           <p className="help-p help-note">The pipeline can also export continuously (all enriched articles) via <code>INTEL_STIX_EXPORT_MODE=file</code> or <code>=opencti</code>.</p>

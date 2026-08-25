@@ -123,6 +123,15 @@ AMBIGUOUS_ALIASES_FILE = Path(
     )
 )
 MIN_ALIAS_LENGTH = int(os.getenv("INTEL_MIN_ALIAS_LENGTH", "4"))
+# Bare sector keywords that are also common words (gas, oil, police, ...);
+# dropped from sector matching to cut false positives. Each affected sector
+# keeps more specific multi-word variants so real mentions still match.
+AMBIGUOUS_SECTOR_KEYWORDS_FILE = Path(
+    os.getenv(
+        "INTEL_AMBIGUOUS_SECTOR_KEYWORDS_FILE",
+        str(BASE_DIR / "Resources" / "ambiguous_sector_keywords.txt"),
+    )
+)
 
 FEED_FETCH_INTERVAL_SECONDS = 1800
 SITEMAP_FETCH_INTERVAL_SECONDS = 21600
@@ -195,10 +204,33 @@ IOC_FEED_INTERVAL_SECONDS = int(
     os.getenv("INTEL_IOC_FEED_INTERVAL_SECONDS", "3600")
 )
 
+# Incident clustering: group articles describing the same event/campaign via
+# union-find over shared strong IOCs (hashes/IPs/domains/URLs) and actor+CVE
+# overlap, only linking articles within INCIDENT_WINDOW_DAYS of each other. An
+# IOC cited by more than INCIDENT_MAX_IOC_FANOUT articles is treated as too
+# generic to link on. Recomputed on INCIDENT_INTERVAL_SECONDS.
+INCIDENT_CLUSTERING_ENABLED = (
+    os.getenv("INTEL_INCIDENT_CLUSTERING_ENABLED", "1") != "0"
+)
+INCIDENT_WINDOW_DAYS = int(os.getenv("INTEL_INCIDENT_WINDOW_DAYS", "14"))
+INCIDENT_MAX_IOC_FANOUT = int(
+    os.getenv("INTEL_INCIDENT_MAX_IOC_FANOUT", "60")
+)
+INCIDENT_INTERVAL_SECONDS = int(
+    os.getenv("INTEL_INCIDENT_INTERVAL_SECONDS", "10800")
+)
+
 # CVE enrichment: EPSS exploit-probability (FIRST.org, batch, no auth) + a
 # known-exploited flag from our CISA KEV feed. NVD CVSS is optional and slow
 # (rate-limited); leave INTEL_NVD_API_KEY empty to skip it.
 CVE_ENRICH_ENABLED = os.getenv("INTEL_CVE_ENRICH_ENABLED", "1") != "0"
 CVE_ENRICH_MAX_AGE_DAYS = int(os.getenv("INTEL_CVE_ENRICH_MAX_AGE_DAYS", "7"))
 NVD_API_KEY = os.getenv("INTEL_NVD_API_KEY", "")
+
+# NVD CVSS enrichment. NVD serves one CVE per request and is rate-limited
+# (5 req / 30s without a key, 50 with one), so CVSS severity is filled in as a
+# gradual trickle across runs, highest-risk CVEs (KEV/EPSS) first. Set
+# INTEL_NVD_API_KEY to speed it up; INTEL_NVD_CVSS_ENABLED=0 to skip entirely.
+NVD_CVSS_ENABLED = os.getenv("INTEL_NVD_CVSS_ENABLED", "1") != "0"
+NVD_MAX_PER_RUN = int(os.getenv("INTEL_NVD_MAX_PER_RUN", "150"))
 ABUSECH_AUTHKEY = os.getenv("INTEL_ABUSECH_AUTHKEY", "")

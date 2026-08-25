@@ -261,6 +261,24 @@ def hamming_distance(a: int, b: int) -> int:
     return (a ^ b).bit_count()
 
 
+# Periodic digests (weekly newsletters, roundups, Patch Tuesday round-ups) list
+# IOCs and CVEs from many unrelated stories. Their boilerplate fools SimHash,
+# and their aggregated indicators hub unrelated incidents together, so they are
+# excluded from both fuzzy near-dup dedup and incident clustering.
+_DIGEST_RE = re.compile(
+    r"newsletter|round\s*\d+|round[\s-]?up|week in review|patch tuesday"
+    r"|weekly\s+(?:recap|roundup|round[\s-]?up|digest|briefing|newsletter"
+    r"|bulletin|update)|security bulletin|intelligence insights"
+    r"|threat (?:roundup|digest)|month in review",
+    re.IGNORECASE,
+)
+
+
+def is_periodic_digest(title: str | None) -> bool:
+    """True if a title looks like a periodic digest / roundup / recap."""
+    return bool(title and _DIGEST_RE.search(title))
+
+
 def json_dump(value: object) -> str:
     return json.dumps(value, ensure_ascii=False)
 
@@ -285,6 +303,7 @@ __all__ = [
     "domain_from_url",
     "base_url_from_url",
     "is_probably_content_url",
+    "is_periodic_digest",
     "sha256_text",
     "json_dump",
     "json_load_list",
