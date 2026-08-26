@@ -1,0 +1,222 @@
+# CTI Pipeline
+
+A multi-source **threat-intelligence aggregation platform**. It ingests open
+sources (RSS/Atom, Reddit, structured IOC feeds), extracts and normalises
+indicators, labels and clusters what it finds, and exports it as **STIX 2.1**
+for an OpenCTI instance. A FastAPI backend + React dashboard sit on top.
+
+It started as a cyber-only RSS scraper; it is now a general intelligence
+aggregator (cyber, political, terrorism, military/espionage) with cyber as the
+deepest-tooled domain.
+
+---
+
+## Architecture at a glance
+
+Everything is a set of **daemon threads around a PostgreSQL backbone**. Postgres
+is not just storage — it's the coordination layer: workers pull work with
+`SELECT … FOR UPDATE SKIP LOCKED`, so scaling out enrichment is just running
+more worker threads (no external queue/broker).
+
+```mermaid
+flowchart LR
+    subgraph Sources
+      RSS[RSS / Atom / Reddit]
+      FEEDS["Structured IOC feeds<br/>CISA KEV · abuse.ch · Spamhaus"]
+      APIS[EPSS · KEV · NVD]
+    end
+
+    RSS --> GATHER[Gather]
+    GATHER -->|discovered| DB[(PostgreSQL)]
+    DB -->|SKIP LOCKED| ENRICH[Enrich × N]
+    ENRICH --> CATEG[Categorize]
+    CATEG --> DB
+    FEEDS --> FLOOP[Feed / enrichment loop]
+    APIS --> FLOOP
+    FLOOP --> DB
+    DB --> EXPORT[STIX export]
+    EXPORT --> OPENCTI[(OpenCTI / files)]
+    DB --> API[FastAPI]
+    API --> UI[React dashboard]
+```
+
+The whole pipeline runs **inside the web process** as managed threads (start/stop
+from the UI), so the deployable unit is just `postgres` + `web`.
+
+---
+
+## Processing stages
+
+| Stage | Thread(s) | What it does |
+|---|---|---|
+| **Gather** | 1 | Polls feeds + sitemaps, dedupes URLs, inserts new ones as `discovered`. A cheap title/summary relevance pre-filter drops obvious noise before fetching. |
+| **Enrich** | N (self-balancing) | Fetches full HTML, extracts article text/date, extracts typed IOCs, runs the **topic/relevance gate**, dedupes (exact + fuzzy), writes normalised indicators. |
+| **Categorize** | 1 | Country / sector / threat-actor labelling on enriched text. |
+| **Feed + enrichment loop** | 1 | Pulls structured IOC feeds, enriches CVEs (EPSS/KEV/NVD), and recomputes **incident clusters** on timers. |
+| **Export** | 1 (optional) | Builds a STIX 2.1 bundle per article and ships it to files or OpenCTI. |
+
+Article lifecycle: `discovered → enriched` (or `filtered` / `outdated` /
+`error`); near/exact duplicates are folded into a canonical article.
+
+---
+
+## Technologies — what, where, why
+
+The interesting engineering is in **surviving the open web** and **turning prose
+into structured intel**. Chosen for those two problems:
+
+**Ingestion & anti-bot**
+- **curl_cffi** (`http/client.py`) — HTTP client that impersonates Chrome's
+  TLS/JA3 fingerprint. Most WAFs fingerprint the TLS handshake, not just the
+  User-Agent; a plain `requests` call is flagged instantly, curl_cffi isn't.
+- **Patchright** (patched Playwright, `http/browser.py`) — headless-Chromium
+  **fallback**. When curl_cffi hits a JS-rendered page or a challenge (403/429/
+  Cloudflare), the fetch escalates to a real browser. Routing is sticky per
+  domain so we don't pay browser cost on sites that don't need it.
+- **Protego** (`http/robots.py`) — robots.txt compliance.
+- **feedparser** — RSS/Atom parsing.
+
+**Extraction**
+- **trafilatura** + **htmldate** + **lxml** (`core/articles.py`) — strips
+  boilerplate to main article text and resolves a real publish date.
+- **iocsearcher** (`analysis/indicators.py`) — typed IOC extraction (hashes,
+  IPv4/6, domains, URLs, CVEs, ATT&CK TTPs, crypto wallets, registry keys) with
+  defang/rearm. Chosen over hand-rolled regex + iocextract for correct typing
+  and a broader indicator set. Domains/URLs are **defang-gated** (only kept when
+  the author defanged them, e.g. `evil[.]com`) to avoid citing benign links.
+- **MITRE ATT&CK** via **mitreattack-python** (`analysis/mitre_loader.py`) —
+  threat-actor group names + aliases, merged with a curated fallback list, used
+  for actor labelling. Refreshed every 30 days.
+
+**Analysis**
+- **SimHash** (custom, `utils.py`) — 64-bit fingerprint with 4×16-bit banding
+  for near-duplicate detection; catches the same story syndicated/reworded
+  across sources that exact-hash dedup misses.
+- **Union-find** (custom, `analysis/incidents.py`) — clusters articles into
+  *incidents* by shared strong IOCs + actor∧CVE within a time window.
+- **Keyword classifiers** (`analysis/topics.py`, `categories.py`) — the topic
+  gate and the country/sector/actor taxonomy. Word-boundary matching plus
+  tunable ambiguous-term blocklists (`Resources/*.txt`) for precision.
+
+**Storage & concurrency**
+- **PostgreSQL** + **psycopg 3** + **psycopg-pool** — the single backbone. IOCs
+  are normalised (`indicators` ↔ `article_indicators` / `feed_indicators`) for
+  cross-source correlation and confidence. `FOR UPDATE SKIP LOCKED` makes
+  Postgres double as the work queue.
+- **threading** (not asyncio) — the workload is I/O-bound fetches + a shared DB;
+  threads + SKIP LOCKED keep the model simple and horizontally scalable.
+
+**Export & serving**
+- **stix2** + **pycti** (`stix_export.py`, `export/`) — STIX 2.1 bundles with
+  **deterministic ids** so OpenCTI de-duplicates on re-import. Per-IOC
+  confidence is boosted by cross-source corroboration before export.
+- **FastAPI** + **uvicorn** (`web/server.py`) — REST API and serves the SPA.
+- **React** + **Vite** (`ui/`) — dashboard (feed, CVEs, IOC feeds, incidents,
+  sources, pipeline ops).
+
+**External enrichment**: FIRST.org **EPSS** (exploit probability), CISA **KEV**
+(known-exploited), **NVD** (CVSS, rate-limited trickle), **abuse.ch**
+(ThreatFox/URLhaus/Feodo), **Spamhaus** DROP.
+
+---
+
+## Intelligence model
+
+- **Relevance = classification.** There is no separate on/off filter: every
+  article is classified into topics (`cyber`, `political`, `terrorism`,
+  `military`). Zero topics → `filtered` as *no intel relevance*.
+- **Indicators are first-class and normalised.** One row per unique IOC, linked
+  to every article/feed that cites it, each with a confidence score. An IOC seen
+  across many independent sources scores higher (corroboration).
+- **Structured feeds are peers of articles.** CISA KEV / abuse.ch / Spamhaus
+  land straight in the indicator tables as high-confidence, pre-labelled data;
+  an IOC that appears in *both* a feed and our articles is top-signal.
+- **CVEs are enriched, not just extracted** — EPSS + KEV + CVSS, ranked by risk.
+- **Incidents** group the same event/campaign across sources; periodic digests
+  and generic shared services (Telegram/GitHub/…) are excluded so they don't
+  merge unrelated stories.
+
+---
+
+## Running it
+
+```bash
+# Full stack (Postgres + web/pipeline)
+cp .env.example .env          # set DB creds, optional API keys
+docker compose up --build     # → http://localhost:8000
+```
+
+The pipeline is started/stopped from the dashboard's **Pipeline** tab (or
+`POST /api/pipeline/start`). First run: `POST /api/db/init` creates the schema
+(idempotent).
+
+**Local dev**
+
+```bash
+pip install -r requirements.txt
+uvicorn intel_pipeline.web:app --reload   # backend on :8000
+cd ui && npm install && npm run dev        # Vite dev server, proxies /api
+```
+
+The UI builds to `frontend/dist` (`npm run build`), which the backend serves;
+`frontend/dist` is git-ignored, so **a deploy must build the UI**.
+
+Configuration is entirely environment-driven (`INTEL_*` vars, loaded from
+`.env`); see `src/intel_pipeline/config.py` for the full list and defaults.
+
+---
+
+## Code map
+
+Which files own which process (`src/intel_pipeline/` unless noted):
+
+**Orchestration**
+- `core/pipeline.py` — spins up all threads, the enrich worker, dedup + gating,
+  and wires every stage together. The spine of the system.
+- `config.py` — every setting, env-driven with defaults.
+
+**Gather** (feeds → `discovered` URLs)
+- `core/feeds.py` — polls & parses RSS/Atom feeds.
+- `core/sitemaps.py` — sitemap discovery/parsing for sources without a feed.
+- `http/reddit.py` — Reddit `.rss` fetch + external-link resolution.
+
+**Fetch & anti-bot** (used by enrich)
+- `http/client.py` — curl_cffi HTTP client (Chrome TLS impersonation) + typed errors.
+- `http/browser.py` — Patchright headless-Chromium fallback for challenges / JS pages.
+- `http/rate_limit.py` — per-domain request spacing.
+- `http/robots.py` — robots.txt fetch/cache/compliance (Protego).
+- `core/articles.py` — main-content + publish-date extraction (trafilatura/htmldate).
+
+**Analysis** (per-article, during enrich)
+- `analysis/relevance.py` — structural filter (path rules, robots, min length).
+- `analysis/topics.py` — topic classifier = the relevance gate.
+- `analysis/indicators.py` — iocsearcher IOC extraction, confidence, defang-gating.
+- `analysis/allowlists.py` — benign IP/domain/version filters.
+- `analysis/links.py` — outbound-link extraction (cited-source discovery).
+- `utils.py` — SimHash near-dup, hashing, digest detection, URL helpers.
+
+**Categorize**
+- `analysis/categories.py` — country/sector/actor labelling + precision blocklists.
+- `analysis/mitre_loader.py` — ATT&CK bundle → actor names/aliases.
+
+**Feed + enrichment loop**
+- `collectors/feeds.py` — structured-feed collectors (CISA KEV, abuse.ch, Spamhaus).
+- `collectors/worker.py` — runs collectors, upserts feed indicators.
+- `enrichment/cve.py` — EPSS + KEV + NVD CVSS enrichment.
+- `analysis/incidents.py` — union-find incident clustering.
+
+**Export**
+- `stix_export.py` — article → STIX 2.1 bundle (deterministic ids).
+- `export/{file_exporter,opencti_exporter,worker}.py` — sinks + export worker.
+
+**Storage & serving**
+- `db/queries.py` — schema (`init_db`) and all SQL.
+- `web/server.py` — FastAPI REST API + serves the SPA.
+
+**Frontend** (`ui/src/`)
+- `App.jsx` + `components/` — dashboard views: `FeedView`, `CvesView`,
+  `FeedsView`, `IncidentsView`, `ArticleDetail`, `SourcesView`, `OpsView`.
+
+**Resources** (`Resources/`) — feed lists + tunable keyword/allowlist files
+(`working_sources.txt`, `ambiguous_aliases.txt`, `ambiguous_sector_keywords.txt`,
+`allowlist_domains.txt`).
