@@ -39,7 +39,7 @@ from .topics import TOPIC_KEYS
 
 logger = logging.getLogger(__name__)
 
-_MAX_OUTPUT_TOKENS = 700
+_MAX_OUTPUT_TOKENS = 1000
 _DEFAULT_CONFIDENCE = 0.6  # neutral fallback when the model omits a score
 
 # Canonical label sets the model output is snapped to.
@@ -82,8 +82,9 @@ _SYSTEM_PROMPT = (
     '  "confidence": your certainty in the labels (object, see below).\n\n'
     "Rules:\n"
     "- topics: a subset of cyber, political, terrorism, military. EMPTY when "
-    "the article is not intelligence-relevant (product reviews, sports, "
-    "how-to, marketing, general business).\n"
+    "the article is not intelligence-relevant (product reviews, sports, arts, "
+    "music, entertainment, celebrity, lifestyle, how-to, marketing, general "
+    "business).\n"
     "  * cyber = cyberattacks, malware, breaches, vulnerabilities, threat "
     "actors.\n"
     "  * political = elections, diplomacy, sanctions, government/policy, "

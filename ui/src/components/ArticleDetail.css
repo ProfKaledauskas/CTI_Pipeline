@@ -79,6 +79,32 @@
   font-weight: 500;
 }
 
+/* AI attribution confidence — overall pill in the header, per-label number
+   attached to each category chip. */
+.cat-overall {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 8px;
+  border-radius: 99px;
+  font-variant-numeric: tabular-nums;
+}
+.cat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.cat-conf {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 99px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+.cat-conf-hi  { background: #052e16; color: #86efac; border: 1px solid #166534; }
+.cat-conf-mid { background: #422006; color: #fcd34d; border: 1px solid #a16207; }
+.cat-conf-lo  { background: var(--surface2); color: var(--text2); border: 1px solid var(--border2); }
+
 .btn-xs {
   font-size: 11px;
   padding: 3px 8px;

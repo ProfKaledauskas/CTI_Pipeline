@@ -26,6 +26,16 @@ export default function ArticleDetail({ articleId, taxonomy, onCategoriesSaved }
 
   const a = article
   const cat = a.categories || {}
+  // AI attribution confidence (0-1) per label + overall; absent on
+  // keyword-labeled / not-yet-relabeled articles.
+  const conf = cat.confidence || {}
+  const confFor = (type, label) => {
+    const m = type === 'group' ? conf.actors
+      : type === 'sector' ? conf.sectors : conf.countries
+    const v = m && m[label]
+    return typeof v === 'number' ? v : null
+  }
+  const confBand = v => (v >= 0.7 ? 'hi' : v >= 0.4 ? 'mid' : 'lo')
   const ind = a.indicators || {}
   const url = a.canonical_url || a.url
   const source = a.source_name || a.source_domain || 'Unknown'
@@ -93,6 +103,12 @@ export default function ArticleDetail({ articleId, taxonomy, onCategoriesSaved }
       <section className="detail-section">
         <div className="section-header">
           <h4 className="section-title">Categories</h4>
+          {typeof conf.overall === 'number' && (
+            <span className={`cat-overall cat-conf-${confBand(conf.overall)}`}
+              title="AI overall confidence in the labels">
+              {Math.round(conf.overall * 100)}% confidence
+            </span>
+          )}
           {a.categories_reviewed && <span className="reviewed-badge">✓ Reviewed</span>}
           <button className="btn btn-ghost btn-xs" onClick={() => setEditingCats(v => !v)}>
             {editingCats ? '✕ Close' : '✎ Edit'}
@@ -111,7 +127,20 @@ export default function ArticleDetail({ articleId, taxonomy, onCategoriesSaved }
             {[...(cat.countries || []).map(v => ({ type: 'country', v })),
                ...(cat.sectors   || []).map(v => ({ type: 'sector',  v })),
                ...(cat.groups    || []).map(v => ({ type: 'group',   v }))
-             ].map((c, i) => <Tag key={i} type={c.type}>{c.v}</Tag>)}
+             ].map((c, i) => {
+               const cf = confFor(c.type, c.v)
+               return (
+                 <span key={i} className="cat-chip">
+                   <Tag type={c.type}>{c.v}</Tag>
+                   {cf != null && (
+                     <span className={`cat-conf cat-conf-${confBand(cf)}`}
+                       title="AI confidence in this label">
+                       {Math.round(cf * 100)}
+                     </span>
+                   )}
+                 </span>
+               )
+             })}
             {!cat.countries?.length && !cat.sectors?.length && !cat.groups?.length && (
               <span className="no-data">{a.categories_processed ? 'No categories matched.' : 'Pending categorization.'}</span>
             )}

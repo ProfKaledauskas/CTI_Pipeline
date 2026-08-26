@@ -165,7 +165,19 @@ class BrowserFetcher:
                 return self._browser
             except Exception as exc:
                 last_exc = exc
-        raise RuntimeError(f"Could not launch browser: {last_exc}")
+        # Every launch failed (e.g. no browser installed — run
+        # "patchright install chromium"). Stop the Playwright loop we just
+        # started; otherwise it stays running on this thread and the next
+        # attempt misreports it as "Sync API inside the asyncio loop".
+        try:
+            self._pw.stop()
+        except Exception:
+            pass
+        self._pw = None
+        raise RuntimeError(
+            f"Could not launch browser (is it installed? "
+            f"'patchright install chromium'): {last_exc}"
+        )
 
     def _fetch(self, url: str) -> str:
         # NOTE: no request interception (resource blocking) on purpose —

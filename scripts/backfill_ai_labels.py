@@ -8,9 +8,11 @@ finds topic-less is demoted to ``filtered``. Indicators are NOT touched — IOC
 values stay regex-owned. AI calls run in parallel per batch; DB writes are
 serial. Resumable via a checkpoint file.
 
-Currently-``filtered`` articles are skipped — they have no stored text (they
-were dropped before enrichment), so resurrecting them needs a re-fetch, which
-is a separate job.
+Filtered articles that DO have stored text (AI-demoted earlier) are re-checked
+too and promoted back to ``enriched`` if the AI now finds them relevant.
+Filtered articles with no text (dropped before enrichment: robots.txt, the old
+cyber gate) are not touched here — resurrecting them needs a re-fetch by the
+pipeline, which is a separate path.
 
 Usage:
     OPENROUTER_API_KEY=... \\
@@ -59,7 +61,8 @@ def _fetch_batch(pool, start_id: int, batch: int) -> list[dict]:
             """
             SELECT id, title, summary, article_text
             FROM articles
-            WHERE status = 'enriched' AND article_text IS NOT NULL
+            WHERE status IN ('enriched', 'filtered')
+              AND article_text IS NOT NULL
               AND id > %s
             ORDER BY id
             LIMIT %s
@@ -74,7 +77,8 @@ def _count_remaining(pool, start_id: int) -> int:
         cur.execute(
             """
             SELECT COUNT(*) AS n FROM articles
-            WHERE status = 'enriched' AND article_text IS NOT NULL
+            WHERE status IN ('enriched', 'filtered')
+              AND article_text IS NOT NULL
               AND id > %s
             """,
             (start_id,),

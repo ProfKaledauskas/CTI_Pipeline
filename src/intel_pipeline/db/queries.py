@@ -980,7 +980,7 @@ def mark_article_enriched(
         outbound_links_json = %s,
         topics_json = %s,
         categories_json = COALESCE(%s, categories_json),
-        categories_reviewed = (%s IS NOT NULL) OR categories_reviewed,
+        categories_reviewed = (%s::text IS NOT NULL) OR categories_reviewed,
         simhash_b0 = %s, simhash_b1 = %s,
         simhash_b2 = %s, simhash_b3 = %s,
         fetched_at = NOW(),

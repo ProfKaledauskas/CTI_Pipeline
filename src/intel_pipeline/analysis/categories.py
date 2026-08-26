@@ -1016,6 +1016,15 @@ def _get_snippet(corpus: str, pat: re.Pattern) -> tuple[str, str] | None:
     return f"{prefix}{snippet}{suffix}", matched_word
 
 
+def _literal_pattern(label: str) -> re.Pattern:
+    """Word-boundary match on the label text itself. The fallback for AI labels
+    that have no keyword/alias pattern (e.g. an actor like 'Vidar stealer' that
+    isn't a MITRE group), so they still get an evidence snippet."""
+    return re.compile(
+        r"(?<!\w)" + re.escape(label) + r"(?!\w)", re.IGNORECASE
+    )
+
+
 def extract_category_snippets(
     title: str | None,
     summary: str | None,
@@ -1035,34 +1044,19 @@ def extract_category_snippets(
         "groups": {},
     }
 
-    for label in categories.get("countries", []):
-        pat = _COUNTRY_PATTERNS.get(label)
-        if not pat:
-            continue
-        for corpus in sources:
-            r = _get_snippet(corpus, pat)
-            if r:
-                result["countries"][label] = {"text": r[0], "match": r[1]}
-                break
-
-    for label in categories.get("sectors", []):
-        pat = _SECTOR_PATTERNS.get(label)
-        if not pat:
-            continue
-        for corpus in sources:
-            r = _get_snippet(corpus, pat)
-            if r:
-                result["sectors"][label] = {"text": r[0], "match": r[1]}
-                break
-
-    for label in categories.get("groups", []):
-        pat = _GROUP_PATTERNS.get(label)
-        if not pat:
-            continue
-        for corpus in sources:
-            r = _get_snippet(corpus, pat)
-            if r:
-                result["groups"][label] = {"text": r[0], "match": r[1]}
-                break
+    # (result key, labels, known-pattern map). A label with no known pattern
+    # (AI-generated) falls back to a literal search for its own name.
+    for key, pats in (
+        ("countries", _COUNTRY_PATTERNS),
+        ("sectors", _SECTOR_PATTERNS),
+        ("groups", _GROUP_PATTERNS),
+    ):
+        for label in categories.get(key, []):
+            pat = pats.get(label) or _literal_pattern(label)
+            for corpus in sources:
+                r = _get_snippet(corpus, pat)
+                if r:
+                    result[key][label] = {"text": r[0], "match": r[1]}
+                    break
 
     return result

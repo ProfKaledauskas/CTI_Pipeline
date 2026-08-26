@@ -50,8 +50,8 @@ from the UI), so the deployable unit is just `postgres` + `web`.
 | Stage | Thread(s) | What it does |
 |---|---|---|
 | **Gather** | 1 | Polls feeds + sitemaps, dedupes URLs, inserts new ones as `discovered`. A cheap title/summary relevance pre-filter drops obvious noise before fetching. |
-| **Enrich** | N (self-balancing) | Fetches full HTML, extracts article text/date, extracts typed IOCs, runs the **topic/relevance gate**, dedupes (exact + fuzzy), writes normalised indicators. |
-| **Categorize** | 1 | Country / sector / threat-actor labelling on enriched text. |
+| **Enrich** | N (self-balancing) | Fetches full HTML, extracts article text/date, extracts typed IOCs (regex), then **AI-labels** the article — topics/relevance, sectors, countries, actors and confidence in one call — dedupes (exact + fuzzy), writes normalised indicators. |
+| **Categorize** | 1 | Keyword country/sector/actor labelling — the **fallback path** used only when AI labeling is disabled. |
 | **Feed + enrichment loop** | 1 | Pulls structured IOC feeds, enriches CVEs (EPSS/KEV/NVD), and recomputes **incident clusters** on timers. |
 | **Export** | 1 (optional) | Builds a STIX 2.1 bundle per article and ships it to files or OpenCTI. |
 
@@ -85,18 +85,29 @@ into structured intel**. Chosen for those two problems:
   and a broader indicator set. Domains/URLs are **defang-gated** (only kept when
   the author defanged them, e.g. `evil[.]com`) to avoid citing benign links.
 - **MITRE ATT&CK** via **mitreattack-python** (`analysis/mitre_loader.py`) —
-  threat-actor group names + aliases, merged with a curated fallback list, used
-  for actor labelling. Refreshed every 30 days.
+  threat-actor group names + aliases, merged with a curated fallback list. Used
+  to **canonicalize** the actors the AI names (e.g. "Midnight Blizzard" → APT29)
+  so STIX intrusion-set ids stay stable. Refreshed every 30 days.
 
 **Analysis**
+- **AI labeling** (`analysis/ai_labeler.py`, OpenRouter) — one chat-completion
+  per article returns the **context-dependent judgments**: topics (the
+  relevance gate), CISA sectors *attacked*, countries central to the event,
+  threat actors actually discussed, and a **confidence** score per label. This
+  is the split that matters: the AI owns judgment; it is **never shown an
+  indicator**, so it cannot add, drop, or mutate an IOC. Model-agnostic
+  (any OpenRouter slug; default gemini-2.5-flash-lite). On failure the article
+  is parked `pending` and retried; keyword classifiers are the offline
+  fallback.
 - **SimHash** (custom, `utils.py`) — 64-bit fingerprint with 4×16-bit banding
   for near-duplicate detection; catches the same story syndicated/reworded
   across sources that exact-hash dedup misses.
 - **Union-find** (custom, `analysis/incidents.py`) — clusters articles into
   *incidents* by shared strong IOCs + actor∧CVE within a time window.
-- **Keyword classifiers** (`analysis/topics.py`, `categories.py`) — the topic
-  gate and the country/sector/actor taxonomy. Word-boundary matching plus
-  tunable ambiguous-term blocklists (`Resources/*.txt`) for precision.
+- **Keyword classifiers** (`analysis/topics.py`, `categories.py`) — the
+  original topic gate and country/sector/actor taxonomy, word-boundary matching
+  plus tunable blocklists (`Resources/*.txt`). Now the **fallback** for when AI
+  labeling is off.
 
 **Storage & concurrency**
 - **PostgreSQL** + **psycopg 3** + **psycopg-pool** — the single backbone. IOCs
@@ -109,7 +120,9 @@ into structured intel**. Chosen for those two problems:
 **Export & serving**
 - **stix2** + **pycti** (`stix_export.py`, `export/`) — STIX 2.1 bundles with
   **deterministic ids** so OpenCTI de-duplicates on re-import. Per-IOC
-  confidence is boosted by cross-source corroboration before export.
+  confidence is boosted by cross-source corroboration; the AI's attribution
+  confidence rides along as STIX `confidence` on the Report and the
+  Intrusion-Set / Location / sector Identity objects.
 - **FastAPI** + **uvicorn** (`web/server.py`) — REST API and serves the SPA.
 - **React** + **Vite** (`ui/`) — dashboard (feed, CVEs, IOC feeds, incidents,
   sources, pipeline ops).
@@ -122,9 +135,19 @@ into structured intel**. Chosen for those two problems:
 
 ## Intelligence model
 
+- **Division of labour: AI judges, regex extracts.** Anything that needs
+  *reading* the article — topics/relevance, which sector was attacked, which
+  countries and actors matter, how confident we are — is done by the AI.
+  Anything that must be an **exact, trustworthy string** — IOCs, IPs, domains,
+  hashes, CVEs, TTPs — stays deterministic (iocsearcher + defang-gating). The AI
+  never sees an indicator, so STIX indicator values can't be corrupted by a
+  model. This is what makes the exported data safe to trust.
 - **Relevance = classification.** There is no separate on/off filter: every
   article is classified into topics (`cyber`, `political`, `terrorism`,
   `military`). Zero topics → `filtered` as *no intel relevance*.
+- **Confidence is context-derived.** The AI scores its own attributions
+  (overall + per actor/sector/country); those scores become STIX `confidence`
+  on export. Per-IOC confidence stays deterministic (defang + corroboration).
 - **Indicators are first-class and normalised.** One row per unique IOC, linked
   to every article/feed that cites it, each with a confidence score. An IOC seen
   across many independent sources scores higher (corroboration).
@@ -164,6 +187,11 @@ The UI builds to `frontend/dist` (`npm run build`), which the backend serves;
 Configuration is entirely environment-driven (`INTEL_*` vars, loaded from
 `.env`); see `src/intel_pipeline/config.py` for the full list and defaults.
 
+**AI labeling** is opt-in: set `OPENROUTER_API_KEY` and
+`INTEL_AI_LABELING_ENABLED=1` (model via `INTEL_AI_LABEL_MODEL`). Off by
+default, in which case the keyword classifiers run. To relabel an existing
+corpus with AI, use `scripts/backfill_ai_labels.py`.
+
 ---
 
 ## Code map
@@ -189,17 +217,19 @@ Which files own which process (`src/intel_pipeline/` unless noted):
 
 **Analysis** (per-article, during enrich)
 - `analysis/relevance.py` — structural filter (path rules, robots, min length).
-- `analysis/ai_labeler.py` — one OpenRouter call → topics + sector + country
-  (opt-in via `INTEL_AI_LABELING_ENABLED`; failures park the article `pending`).
-- `analysis/topics.py` — keyword topic classifier = relevance gate (the path
-  used when AI labeling is off).
+- `analysis/ai_labeler.py` — one OpenRouter call → topics + sectors + countries
+  + actors + confidence (opt-in via `INTEL_AI_LABELING_ENABLED`; never sees IOCs;
+  failures park the article `pending`).
+- `analysis/topics.py` — keyword topic classifier (relevance-gate fallback when
+  AI labeling is off).
 - `analysis/indicators.py` — iocsearcher IOC extraction, confidence, defang-gating.
 - `analysis/allowlists.py` — benign IP/domain/version filters.
 - `analysis/links.py` — outbound-link extraction (cited-source discovery).
 - `utils.py` — SimHash near-dup, hashing, digest detection, URL helpers.
 
-**Categorize**
-- `analysis/categories.py` — country/sector/actor labelling + precision blocklists.
+**Categorize** (keyword fallback path)
+- `analysis/categories.py` — keyword country/sector/actor labelling + precision
+  blocklists; also `canonicalize_actors()` maps AI-named actors → MITRE names.
 - `analysis/mitre_loader.py` — ATT&CK bundle → actor names/aliases.
 
 **Feed + enrichment loop**
