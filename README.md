@@ -189,7 +189,10 @@ Which files own which process (`src/intel_pipeline/` unless noted):
 
 **Analysis** (per-article, during enrich)
 - `analysis/relevance.py` — structural filter (path rules, robots, min length).
-- `analysis/topics.py` — topic classifier = the relevance gate.
+- `analysis/ai_labeler.py` — one OpenRouter call → topics + sector + country
+  (opt-in via `INTEL_AI_LABELING_ENABLED`; failures park the article `pending`).
+- `analysis/topics.py` — keyword topic classifier = relevance gate (the path
+  used when AI labeling is off).
 - `analysis/indicators.py` — iocsearcher IOC extraction, confidence, defang-gating.
 - `analysis/allowlists.py` — benign IP/domain/version filters.
 - `analysis/links.py` — outbound-link extraction (cited-source discovery).
@@ -220,3 +223,7 @@ Which files own which process (`src/intel_pipeline/` unless noted):
 **Resources** (`Resources/`) — feed lists + tunable keyword/allowlist files
 (`working_sources.txt`, `ambiguous_aliases.txt`, `ambiguous_sector_keywords.txt`,
 `allowlist_domains.txt`).
+
+**Scripts** (`scripts/`) — `benchmark_ai_labels.py` (compare AI models vs the
+keyword labels on a sample, with measured cost) and `backfill_ai_labels.py`
+(resumable re-label of existing articles). Both need `OPENROUTER_API_KEY`.

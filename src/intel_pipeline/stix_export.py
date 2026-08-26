@@ -80,6 +80,20 @@ def _relationship(rel_type, source_ref, target_ref, author_ref):
     )
 
 
+def _conf_kw(score) -> dict:
+    """STIX ``confidence`` kwargs (int 0-100) from an AI score (0.0-1.0).
+
+    Empty when there is no score, so the property is simply omitted rather
+    than defaulted."""
+    if score is None:
+        return {}
+    try:
+        pct = int(round(float(score) * 100))
+    except (TypeError, ValueError):
+        return {}
+    return {"confidence": max(0, min(100, pct))}
+
+
 def article_to_bundle(
     article: dict,
     author: stix2.Identity | None = None,
@@ -273,11 +287,18 @@ def article_to_bundle(
         guard(_mk)
 
     # --- Categories -------------------------------------------------------
+    # AI attribution confidence (0.0-1.0 per label) -> STIX confidence (0-100).
+    label_conf = categories.get("confidence") or {}
+    actor_conf = label_conf.get("actors") or {}
+    country_conf = label_conf.get("countries") or {}
+    sector_conf = label_conf.get("sectors") or {}
+
     for group in categories.get("groups", []):
         iset = stix2.IntrusionSet(
             id=pycti.IntrusionSet.generate_id(group),
             name=group,
             created_by_ref=author_ref,
+            **_conf_kw(actor_conf.get(group)),
         )
         add(iset)
         intrusion_ids.append(iset.id)
@@ -293,6 +314,7 @@ def article_to_bundle(
                         created_by_ref=author_ref,
                         allow_custom=True,
                         x_opencti_location_type="Country",
+                        **_conf_kw(country_conf.get(country)),
                     )
                 ).id
             )
@@ -304,6 +326,7 @@ def article_to_bundle(
             name=sector,
             identity_class="class",
             created_by_ref=author_ref,
+            **_conf_kw(sector_conf.get(sector)),
         )
         add(ident)
         sector_ids.append(ident.id)
@@ -335,8 +358,13 @@ def article_to_bundle(
             )
         ]
 
+    # Report confidence: prefer the AI's whole-article assessment, else fall
+    # back to the strongest per-IOC confidence.
     report_extra = {}
-    if conf_by_value:
+    overall_conf = _conf_kw(label_conf.get("overall")).get("confidence")
+    if overall_conf is not None:
+        report_extra["confidence"] = overall_conf
+    elif conf_by_value:
         report_extra["confidence"] = max(conf_by_value.values())
 
     report = stix2.Report(

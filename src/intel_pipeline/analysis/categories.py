@@ -925,6 +925,57 @@ def extract_categories(
     }
 
 
+def extract_groups(
+    title: str | None,
+    summary: str | None,
+    text: str | None,
+) -> list[str]:
+    """Just the MITRE-matched actor/APT groups (canonicalized).
+
+    Used on the AI-disabled path. The AI path instead lets the model name the
+    actors actually discussed (avoiding keyword false positives like 'Play'
+    matching 'Google Play') and canonicalizes them via
+    :func:`canonicalize_actors`.
+    """
+    corpus = " ".join(filter(None, [title, summary, title, summary, text]))
+    groups: set[str] = set()
+    for group, pat in _GROUP_PATTERNS.items():
+        if pat.search(corpus):
+            groups.add(_GROUP_CANONICAL.get(group, group))
+    return sorted(groups)
+
+
+def _build_actor_alias_index() -> dict[str, str]:
+    """Lowercased actor name/alias -> canonical MITRE group name."""
+    idx: dict[str, str] = {}
+    for group, aliases in APT_GROUPS.items():
+        canon = _GROUP_CANONICAL.get(group, group)
+        for name in (group, *aliases):
+            key = name.lower().strip()
+            if key:
+                idx.setdefault(key, canon)
+    return idx
+
+
+_ACTOR_ALIAS_INDEX: dict[str, str] = _build_actor_alias_index()
+
+
+def canonicalize_actors(names: list[str]) -> list[str]:
+    """Map AI-named actors onto canonical MITRE names for STIX-stable ids.
+
+    A name matching a known alias resolves to the canonical group (e.g.
+    'Midnight Blizzard' -> 'APT29'); an unknown actor is kept as written so
+    genuinely new crews aren't dropped."""
+    out: list[str] = []
+    for name in names:
+        if not name or not name.strip():
+            continue
+        canon = _ACTOR_ALIAS_INDEX.get(name.lower().strip(), name.strip())
+        if canon not in out:
+            out.append(canon)
+    return sorted(out)
+
+
 _SNIPPET_CONTEXT = 90  # chars on each side of the match
 
 

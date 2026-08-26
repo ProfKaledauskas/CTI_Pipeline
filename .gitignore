@@ -18,3 +18,6 @@ __pycache__/
 # deploy must build the UI (server falls back to legacy frontend/ if absent).
 /frontend/dist/
 /ui/node_modules/
+
+# Backfill resume checkpoint (scripts/backfill_ai_labels.py)
+scripts/.backfill_ai_labels.checkpoint

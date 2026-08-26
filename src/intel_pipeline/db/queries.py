@@ -55,7 +55,7 @@ def init_db(conn: psycopg.Connection) -> None:
         discovery_sources_json TEXT NOT NULL DEFAULT '[]',
         status TEXT NOT NULL DEFAULT 'discovered'
             CHECK (status IN ('discovered', 'enriched', 'error',
-                              'filtered', 'outdated')),
+                              'filtered', 'outdated', 'pending')),
         error TEXT,
         first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -102,8 +102,13 @@ def init_db(conn: psycopg.Connection) -> None:
         ALTER TABLE articles DROP CONSTRAINT IF EXISTS articles_status_check;
         ALTER TABLE articles ADD CONSTRAINT articles_status_check
             CHECK (status IN ('discovered', 'enriched', 'error',
-                              'filtered', 'outdated'));
+                              'filtered', 'outdated', 'pending'));
     END$$;
+
+    -- AI-labeling retry counter: enrich failures park the article as
+    -- 'pending'; the re-label pass retries up to AI_LABEL_MAX_ATTEMPTS.
+    ALTER TABLE articles
+    ADD COLUMN IF NOT EXISTS label_attempts INTEGER NOT NULL DEFAULT 0;
 
     ALTER TABLE articles
     ADD COLUMN IF NOT EXISTS categories_json TEXT;
@@ -958,7 +963,11 @@ def mark_article_enriched(
     outbound_links_json: str = "[]",
     simhash_bands: tuple[int, int, int, int] | None = None,
     topics_json: str | None = None,
+    categories_json: str | None = None,
 ) -> None:
+    # When categories are supplied (AI path labels topics+sectors+countries in
+    # one shot), write them here and mark reviewed so the regex categorize
+    # stage skips the article. Otherwise leave them for that stage.
     b0, b1, b2, b3 = simhash_bands or (None, None, None, None)
     query = """
     UPDATE articles
@@ -970,6 +979,8 @@ def mark_article_enriched(
         indicators_json = %s,
         outbound_links_json = %s,
         topics_json = %s,
+        categories_json = COALESCE(%s, categories_json),
+        categories_reviewed = (%s IS NOT NULL) OR categories_reviewed,
         simhash_b0 = %s, simhash_b1 = %s,
         simhash_b2 = %s, simhash_b3 = %s,
         fetched_at = NOW(),
@@ -990,12 +1001,151 @@ def mark_article_enriched(
                 indicators_json,
                 outbound_links_json,
                 topics_json,
+                categories_json,
+                categories_json,
                 b0,
                 b1,
                 b2,
                 b3,
                 article_id,
             ),
+        )
+    conn.commit()
+
+
+def mark_article_pending_label(
+    conn: psycopg.Connection,
+    *,
+    article_id: int,
+    canonical_url: str | None,
+    title: str | None,
+    published_at,
+    article_text: str,
+    content_hash: str,
+    indicators_json: str,
+    outbound_links_json: str = "[]",
+    simhash_bands: tuple[int, int, int, int] | None = None,
+    error: str | None = None,
+) -> None:
+    """Park a fetched-but-unlabeled article as 'pending' when the AI labeler
+    fails. Stores the extracted text/IOCs so the re-label pass never refetches,
+    and bumps ``label_attempts``."""
+    b0, b1, b2, b3 = simhash_bands or (None, None, None, None)
+    query = """
+    UPDATE articles
+    SET canonical_url = COALESCE(canonical_url, %s),
+        title = %s,
+        published_at = COALESCE(published_at, %s),
+        article_text = %s,
+        content_hash = %s,
+        indicators_json = %s,
+        outbound_links_json = %s,
+        simhash_b0 = %s, simhash_b1 = %s,
+        simhash_b2 = %s, simhash_b3 = %s,
+        fetched_at = NOW(),
+        status = 'pending',
+        label_attempts = label_attempts + 1,
+        error = %s
+    WHERE id = %s AND article_text IS NULL
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            query,
+            (
+                canonical_url,
+                title,
+                published_at,
+                article_text,
+                content_hash,
+                indicators_json,
+                outbound_links_json,
+                b0,
+                b1,
+                b2,
+                b3,
+                (error or "ai labeling pending")[:3000],
+                article_id,
+            ),
+        )
+    conn.commit()
+
+
+def get_pending_label_articles(
+    conn: psycopg.Connection,
+    limit: int,
+    max_attempts: int,
+) -> list[dict]:
+    """Locked batch of parked articles still under the retry cap, with their
+    stored text so the re-label pass can call the AI without refetching."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT a.id, a.title, a.summary, a.article_text, a.published_at,
+                   a.label_attempts, s.domain AS source_domain
+            FROM articles a
+            LEFT JOIN sources s ON s.id = a.source_id
+            WHERE a.status = 'pending' AND a.label_attempts < %s
+            ORDER BY a.first_seen_at
+            FOR UPDATE OF a SKIP LOCKED
+            LIMIT %s
+            """,
+            (max_attempts, limit),
+        )
+        return [dict(r) for r in cur.fetchall()]
+
+
+def apply_ai_labels(
+    conn: psycopg.Connection,
+    *,
+    article_id: int,
+    topics_json: str,
+    categories_json: str,
+    relevant: bool,
+) -> None:
+    """Write AI labels onto an already-stored article (re-label of a 'pending'
+    article, or a backfill of an 'enriched' one). Zero topics demotes it to
+    'filtered'; otherwise it is 'enriched'. Unlike the enrich-time writer this
+    has no ``article_text IS NULL`` guard, since the text already exists."""
+    if relevant:
+        query = """
+        UPDATE articles
+        SET topics_json = %s,
+            categories_json = %s,
+            categories_reviewed = TRUE,
+            status = 'enriched',
+            error = NULL,
+            fetched_at = NOW()
+        WHERE id = %s AND status IN ('pending', 'enriched', 'filtered')
+        """
+    else:
+        query = """
+        UPDATE articles
+        SET topics_json = %s,
+            categories_json = %s,
+            categories_reviewed = TRUE,
+            status = 'filtered',
+            error = 'no intel relevance',
+            fetched_at = NOW()
+        WHERE id = %s AND status IN ('pending', 'enriched', 'filtered')
+        """
+    with conn.cursor() as cur:
+        cur.execute(query, (topics_json, categories_json, article_id))
+    conn.commit()
+
+
+def bump_label_attempt(
+    conn: psycopg.Connection, *, article_id: int, error: str | None = None
+) -> None:
+    """Record a failed re-label retry without changing status."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE articles
+            SET label_attempts = label_attempts + 1,
+                error = %s
+            WHERE id = %s
+            """,
+            ((error or "ai labeling pending")[:3000], article_id),
         )
     conn.commit()
 

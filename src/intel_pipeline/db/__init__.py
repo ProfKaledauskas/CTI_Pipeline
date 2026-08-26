@@ -1,4 +1,6 @@
 from .queries import (
+    apply_ai_labels,
+    bump_label_attempt,
     cves_in_kev,
     find_duplicate_primary,
     find_near_duplicate_candidates,
@@ -20,6 +22,7 @@ from .queries import (
     get_indicator_articles,
     get_indicator_stats,
     get_pending_articles,
+    get_pending_label_articles,
     get_source_by_id,
     get_uncategorized_articles,
     init_db,
@@ -37,6 +40,7 @@ from .queries import (
     mark_article_exported,
     mark_article_filtered,
     mark_article_outdated,
+    mark_article_pending_label,
     mark_endpoint_error,
     mark_endpoint_success,
     mark_source_sitemap_discovery_error,
@@ -51,6 +55,10 @@ from .queries import (
 )
 
 __all__ = [
+    "apply_ai_labels",
+    "bump_label_attempt",
+    "get_pending_label_articles",
+    "mark_article_pending_label",
     "find_duplicate_primary",
     "get_article_by_url",
     "get_articles_by_urls_batch",

@@ -45,11 +45,16 @@ from ..analysis import (
     extract_outbound_links,
     indicators_to_blob,
 )
+from ..analysis.ai_labeler import AiLabelError, label_article
 from ..analysis.categories import extract_categories
 from ..analysis.incidents import cluster_incidents
 from ..analysis.topics import classify_topics, is_intel_relevant
 from ..collectors import build_collectors, collect_all
 from ..config import (
+    AI_LABEL_MAX_ATTEMPTS,
+    AI_LABELING_ENABLED,
+    AI_RELABEL_INTERVAL_SECONDS,
+    AI_RELABEL_LIMIT_PER_RUN,
     CATEGORIZE_LIMIT_PER_RUN,
     CVE_ENRICH_ENABLED,
     DATABASE_DSN,
@@ -73,6 +78,8 @@ from ..config import (
     STIX_SKIP_EMPTY,
 )
 from ..db import (
+    apply_ai_labels,
+    bump_label_attempt,
     find_duplicate_primary,
     find_near_duplicate_candidates,
     get_article_cve_values,
@@ -80,6 +87,7 @@ from ..db import (
     get_connection,
     get_counts,
     get_pending_articles,
+    get_pending_label_articles,
     get_source_by_id,
     get_uncategorized_articles,
     init_db,
@@ -90,6 +98,7 @@ from ..db import (
     mark_article_error,
     mark_article_filtered,
     mark_article_outdated,
+    mark_article_pending_label,
     mark_endpoint_error,
     mark_endpoint_success,
     upsert_article,
@@ -708,16 +717,71 @@ def _enrich_batch(
                 processed += 1
                 continue
 
-            # Topic classification is the relevance boundary: an article that
-            # belongs to no intelligence topic is not aggregated.
-            topics = classify_topics(text, source_domain)
+            # Labeling + relevance boundary. AI path labels topics, sectors
+            # and countries in one call (actor groups stay on MITRE); on
+            # failure the article is parked as 'pending' for the re-label pass.
+            # AI-disabled path uses the keyword topic gate, and the separate
+            # categorize stage fills sectors/countries/groups by regex.
+            article_title = extracted.title or article.get("title")
+            categories_json = None
+            if AI_LABELING_ENABLED:
+                try:
+                    ai = label_article(
+                        title=article_title,
+                        summary=article.get("summary"),
+                        text=text,
+                    )
+                except AiLabelError as exc:
+                    with pool.connection() as conn:
+                        mark_article_pending_label(
+                            conn,
+                            article_id=article["id"],
+                            canonical_url=extracted.canonical_url,
+                            title=article_title,
+                            published_at=resolved_date,
+                            article_text=text,
+                            content_hash=content_hash,
+                            indicators_json=json_dump(
+                                indicators_to_blob(iocs)
+                            ),
+                            outbound_links_json=json_dump(outbound_links),
+                            simhash_bands=bands,
+                            error=str(exc),
+                        )
+                        upsert_article_indicators(
+                            conn,
+                            article["id"],
+                            article.get("source_id"),
+                            iocs,
+                            seen_at=resolved_date,
+                        )
+                    logger.warning(
+                        "AI label failed, parked pending id=%s: %s",
+                        article["id"],
+                        exc,
+                    )
+                    processed += 1
+                    continue
+                topics = ai["topics"]
+                if topics:
+                    categories_json = json_dump(
+                        {
+                            "countries": ai["countries"],
+                            "sectors": ai["sectors"],
+                            "groups": ai["actors"],
+                            "confidence": ai["confidence"],
+                        }
+                    )
+            else:
+                topics = classify_topics(text, source_domain)
+
             if not topics:
                 with pool.connection() as conn:
                     mark_article_filtered(
                         conn,
                         article_id=article["id"],
                         reason="no intel relevance",
-                        title=extracted.title or article.get("title"),
+                        title=article_title,
                         published_at=resolved_date,
                     )
                 logger.info("No intel relevance id=%s", article["id"])
@@ -729,7 +793,7 @@ def _enrich_batch(
                     conn,
                     article_id=article["id"],
                     canonical_url=extracted.canonical_url,
-                    title=extracted.title or article["title"],
+                    title=article_title or article["title"],
                     published_at=resolved_date,
                     article_text=text,
                     content_hash=content_hash,
@@ -737,6 +801,7 @@ def _enrich_batch(
                     outbound_links_json=json_dump(outbound_links),
                     simhash_bands=bands,
                     topics_json=json_dump(topics),
+                    categories_json=categories_json,
                 )
                 # Normalized IOCs for cross-article correlation / confidence.
                 upsert_article_indicators(
@@ -817,6 +882,64 @@ def _categorize_batch(pool, stop_event, source_id) -> int:
                 "Categorization failed for id=%s: %s", article["id"], exc
             )
             processed += 1
+
+    return processed
+
+
+def _relabel_pending_batch(pool, stop_event) -> int:
+    """Retry AI labeling for articles parked as 'pending' (an earlier call
+    failed). Uses the stored text, so nothing is refetched. On success the
+    article becomes 'enriched' (or 'filtered' if AI finds no topic); on repeat
+    failure its attempt counter is bumped until it hits the retry cap."""
+    with pool.connection() as conn:
+        articles = get_pending_label_articles(
+            conn, AI_RELABEL_LIMIT_PER_RUN, AI_LABEL_MAX_ATTEMPTS
+        )
+
+    if not articles:
+        return 0
+
+    processed = 0
+    for article in articles:
+        if stop_event and stop_event.is_set():
+            break
+        try:
+            ai = label_article(
+                title=article.get("title"),
+                summary=article.get("summary"),
+                text=article.get("article_text"),
+            )
+        except AiLabelError as exc:
+            with pool.connection() as conn:
+                bump_label_attempt(
+                    conn, article_id=article["id"], error=str(exc)
+                )
+            processed += 1
+            continue
+
+        topics = ai["topics"]
+        categories_json = json_dump(
+            {
+                "countries": ai["countries"],
+                "sectors": ai["sectors"],
+                "groups": ai["actors"],
+                "confidence": ai["confidence"],
+            }
+        )
+        with pool.connection() as conn:
+            apply_ai_labels(
+                conn,
+                article_id=article["id"],
+                topics_json=json_dump(topics),
+                categories_json=categories_json,
+                relevant=bool(topics),
+            )
+        logger.info(
+            "Re-labeled pending id=%s -> %s",
+            article["id"],
+            "enriched" if topics else "filtered",
+        )
+        processed += 1
 
     return processed
 
@@ -919,6 +1042,7 @@ def _ioc_feed_loop(pool, stop_event, interval: int) -> None:
     logger.info("IOC feed loop started (%s collectors)", len(collectors))
     last_run = 0.0
     last_cluster = 0.0
+    last_relabel = 0.0
     while not stop_event.is_set():
         now = time.monotonic()
         if last_run == 0.0 or now - last_run >= interval:
@@ -948,6 +1072,18 @@ def _ioc_feed_loop(pool, stop_event, interval: int) -> None:
             except Exception:
                 logger.exception("Incident clustering error")
             last_cluster = time.monotonic()
+        # Retry AI labeling for parked 'pending' articles on its own cadence.
+        if AI_LABELING_ENABLED and (
+            last_relabel == 0.0
+            or now - last_relabel >= AI_RELABEL_INTERVAL_SECONDS
+        ):
+            try:
+                n = _relabel_pending_batch(pool, stop_event)
+                if n:
+                    logger.info("Re-labeled %s pending articles", n)
+            except Exception:
+                logger.exception("Pending re-label error")
+            last_relabel = time.monotonic()
         stop_event.wait(min(30, interval))
     logger.info("IOC feed loop stopped")
 

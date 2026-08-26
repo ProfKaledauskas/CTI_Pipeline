@@ -234,3 +234,30 @@ NVD_API_KEY = os.getenv("INTEL_NVD_API_KEY", "")
 NVD_CVSS_ENABLED = os.getenv("INTEL_NVD_CVSS_ENABLED", "1") != "0"
 NVD_MAX_PER_RUN = int(os.getenv("INTEL_NVD_MAX_PER_RUN", "150"))
 ABUSECH_AUTHKEY = os.getenv("INTEL_ABUSECH_AUTHKEY", "")
+
+# ── AI labeling (topics / relevance / sector / country) ──────────────────────
+# When enabled, enrichment labels each article with one OpenRouter call instead
+# of the keyword classifiers. Topics are still the relevance gate; actor groups
+# still come from MITRE. The keyword code stays as the disabled-mode path.
+# Model is OpenRouter's "vendor/model" slug (openai-compatible chat endpoint).
+AI_LABELING_ENABLED = os.getenv("INTEL_AI_LABELING_ENABLED", "0") != "0"
+OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
+OPENROUTER_BASE_URL = os.getenv(
+    "INTEL_OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"
+)
+AI_LABEL_MODEL = os.getenv("INTEL_AI_LABEL_MODEL", "openai/gpt-4o-mini")
+# Article text is truncated before sending — labeling rarely needs the tail,
+# and it caps per-call input cost (~4 chars/token).
+AI_LABEL_MAX_CHARS = int(os.getenv("INTEL_AI_LABEL_MAX_CHARS", "6000"))
+AI_LABEL_TIMEOUT = int(os.getenv("INTEL_AI_LABEL_TIMEOUT", "30"))
+AI_LABEL_MAX_RETRIES = int(os.getenv("INTEL_AI_LABEL_MAX_RETRIES", "3"))
+AI_LABEL_BACKOFF = float(os.getenv("INTEL_AI_LABEL_BACKOFF", "2.0"))
+# Enrich failures park the article as 'pending'; a re-label pass retries it up
+# to this many total attempts before leaving it parked.
+AI_LABEL_MAX_ATTEMPTS = int(os.getenv("INTEL_AI_LABEL_MAX_ATTEMPTS", "5"))
+AI_RELABEL_INTERVAL_SECONDS = int(
+    os.getenv("INTEL_AI_RELABEL_INTERVAL_SECONDS", "900")
+)
+AI_RELABEL_LIMIT_PER_RUN = int(
+    os.getenv("INTEL_AI_RELABEL_LIMIT_PER_RUN", "50")
+)
