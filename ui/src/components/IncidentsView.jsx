@@ -1,18 +1,21 @@
-import { useState, useEffect, useCallback, Fragment } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { Tag } from './Tags.jsx'
+import { iocTagType } from './iocFormat.js'
 import './IntelViews.css'
 
 const PAGE_SIZE = 50
 
+const fmt = s => s ? new Date(s).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '—'
+
 // Incidents: clusters of articles about the same event/campaign, formed by
-// shared IOCs + actor/CVE overlap in a time window. Expand one to see the
-// member articles and the IOCs that hold it together.
-export default function IncidentsView() {
+// shared IOCs + actor/CVE overlap in a time window. Same interaction as the
+// Feed — a grid of boxes; click one to open it full-page.
+export default function IncidentsView({ onOpenArticle }) {
   const [rows, setRows] = useState([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(false)
-  const [expanded, setExpanded] = useState(null)
+  const [selected, setSelected] = useState(null)
 
   const load = useCallback(async (pg = 1) => {
     setLoading(true)
@@ -32,10 +35,46 @@ export default function IncidentsView() {
   useEffect(() => { load(1) }, [load])
 
   const totalPages = Math.ceil(total / PAGE_SIZE)
-  const fmt = s => s ? new Date(s).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '—'
 
+  // ── Detail mode: full-page incident with a back arrow (mirrors the Feed). ──
+  if (selected) {
+    return (
+      <div className="feed-detail-page">
+        <div className="feed-detail-bar">
+          <button className="feed-back-btn" onClick={() => setSelected(null)}>
+            <span className="feed-back-arrow">←</span> Back to incidents
+          </button>
+        </div>
+        <div className="feed-detail-scroll">
+          <div className="incident-page">
+            <h2 className="incident-page-title">{selected.title || `Incident #${selected.id}`}</h2>
+            <div className="incident-page-meta">
+              <span><strong>{selected.article_count}</strong> articles</span>
+              <span><strong>{selected.source_count}</strong> sources</span>
+              <span>{fmt(selected.first_seen_at)} – {fmt(selected.last_seen_at)}</span>
+            </div>
+            {selected.description && (
+              <p className="incident-page-desc">
+                <span className="ai-badge">AI</span>
+                {selected.description}
+              </p>
+            )}
+            <IncidentDetail
+              id={selected.id}
+              keyIocs={selected.key_iocs}
+              actors={selected.top_actors}
+              cves={selected.top_cves}
+              onOpenArticle={onOpenArticle}
+            />
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  // ── Grid mode ──
   return (
-    <div className="intel-view">
+    <div className="intel-view intel-view-incidents">
       <div className="intel-header">
         <div>
           <h2 className="intel-title">Incidents</h2>
@@ -44,48 +83,38 @@ export default function IncidentsView() {
         <span className="intel-count">{loading ? <span className="spinner" /> : `${total.toLocaleString()} incidents`}</span>
       </div>
 
-      <div className="intel-table-wrap">
-        <table className="intel-table">
-          <thead>
-            <tr>
-              <th>Incident</th><th>Articles</th><th>Sources</th>
-              <th>Span</th><th>Actors</th><th>CVEs</th>
-            </tr>
-          </thead>
-          <tbody>
+      <div className="incidents-grid-body">
+        {loading && rows.length === 0 ? (
+          <div className="intel-empty" style={{ padding: 40 }}><span className="spinner" /></div>
+        ) : rows.length === 0 ? (
+          <div className="intel-empty">No incidents yet. Clustering runs on the pipeline's IOC-feed cadence.</div>
+        ) : (
+          <div className="incidents-grid">
             {rows.map(inc => {
-              const open = expanded === inc.id
+              const actors = inc.top_actors || []
+              const cves = inc.top_cves || []
               return (
-                <Fragment key={inc.id}>
-                  <tr className={open ? 'row-open' : ''} onClick={() => setExpanded(open ? null : inc.id)} style={{ cursor: 'pointer' }}>
-                    <td className="incident-title">{inc.title || `Incident #${inc.id}`}</td>
-                    <td><span className="badge badge-corr">{inc.article_count}</span></td>
-                    <td>{inc.source_count}</td>
-                    <td className="dim">{fmt(inc.first_seen_at)} – {fmt(inc.last_seen_at)}</td>
-                    <td>
-                      <div className="cell-chips">
-                        {(inc.top_actors || []).slice(0, 3).map(a => <Tag key={a} type="group">{a}</Tag>)}
-                      </div>
-                    </td>
-                    <td>
-                      <div className="cell-chips">
-                        {(inc.top_cves || []).slice(0, 3).map(c => <Tag key={c} type="cve">{c}</Tag>)}
-                      </div>
-                    </td>
-                  </tr>
-                  {open && (
-                    <tr className="drill-row">
-                      <td colSpan={6}><IncidentDetail id={inc.id} keyIocs={inc.key_iocs} /></td>
-                    </tr>
+                <button key={inc.id} className="incident-card" onClick={() => setSelected(inc)}>
+                  <div className="incident-card-top">
+                    <span className="badge badge-corr">{inc.article_count} art</span>
+                    <span className="incident-card-src">{inc.source_count} src</span>
+                    <span className="incident-card-span">{fmt(inc.first_seen_at)} – {fmt(inc.last_seen_at)}</span>
+                  </div>
+                  <div className="incident-card-title">{inc.title || `Incident #${inc.id}`}</div>
+                  {inc.description && (
+                    <p className="incident-card-desc">{inc.description}</p>
                   )}
-                </Fragment>
+                  {(actors.length > 0 || cves.length > 0) && (
+                    <div className="incident-card-chips">
+                      {actors.slice(0, 3).map(a => <Tag key={a} type="group">{a}</Tag>)}
+                      {cves.slice(0, 3).map(c => <Tag key={c} type="cve">{c}</Tag>)}
+                    </div>
+                  )}
+                </button>
               )
             })}
-            {rows.length === 0 && !loading && (
-              <tr><td colSpan={6} className="intel-empty">No incidents yet. Clustering runs on the pipeline's IOC-feed cadence.</td></tr>
-            )}
-          </tbody>
-        </table>
+          </div>
+        )}
       </div>
 
       {totalPages > 1 && (
@@ -99,7 +128,20 @@ export default function IncidentsView() {
   )
 }
 
-function IncidentDetail({ id, keyIocs }) {
+// key_iocs arrive as "type:value" strings — group them by type so domains,
+// IPv4s, hashes etc. are visually separated and readable.
+function groupIocs(keyIocs) {
+  const g = {}
+  ;(keyIocs || []).forEach(k => {
+    const idx = k.indexOf(':')
+    const type = idx === -1 ? 'ioc' : k.slice(0, idx)
+    const val  = idx === -1 ? k : k.slice(idx + 1)
+    ;(g[type] ||= []).push(val)
+  })
+  return g
+}
+
+function IncidentDetail({ id, keyIocs, actors, cves, onOpenArticle }) {
   const [articles, setArticles] = useState(null)
 
   useEffect(() => {
@@ -111,32 +153,70 @@ function IncidentDetail({ id, keyIocs }) {
     return () => { alive = false }
   }, [id])
 
+  const grouped = groupIocs(keyIocs)
+  const hasAttrib = (actors && actors.length) || (cves && cves.length)
+
   return (
     <div className="incident-detail">
-      {Array.isArray(keyIocs) && keyIocs.length > 0 && (
-        <div className="incident-iocs">
-          <span className="incident-iocs-label">Linked by:</span>
-          {keyIocs.slice(0, 8).map((k, i) => <span key={i} className="mono incident-ioc">{k}</span>)}
+      {/* Attribution — the actors and CVEs the cluster links together */}
+      {hasAttrib && (
+        <div className="incident-attrib">
+          {actors && actors.length > 0 && (
+            <div className="incident-attrib-row">
+              <span className="incident-attrib-label">Actors</span>
+              <div className="cell-chips">{actors.map(a => <Tag key={a} type="group">{a}</Tag>)}</div>
+            </div>
+          )}
+          {cves && cves.length > 0 && (
+            <div className="incident-attrib-row">
+              <span className="incident-attrib-label">CVEs</span>
+              <div className="cell-chips">{cves.map(c => <Tag key={c} type="cve">{c}</Tag>)}</div>
+            </div>
+          )}
         </div>
       )}
-      {articles === null ? (
-        <div className="drill-loading"><span className="spinner" /></div>
-      ) : (
-        <div className="drill-list">
-          {articles.map(a => (
-            <div key={a.id} className="drill-item">
-              <span className={`dot dot-${a.status}`} />
-              <span className="drill-source">{a.source_name || '—'}</span>
-              <a className="drill-title" href={a.canonical_url || a.url} target="_blank" rel="noopener">
-                {a.title || '(no title)'}
-              </a>
-              <time className="drill-date">
-                {a.published_at ? new Date(a.published_at).toLocaleDateString('en-GB') : ''}
-              </time>
+
+      {/* Linking IOCs, grouped by type */}
+      {Object.keys(grouped).length > 0 && (
+        <div className="incident-ioc-groups">
+          <span className="incident-attrib-label">Linked by</span>
+          {Object.entries(grouped).map(([type, vals]) => (
+            <div key={type} className="incident-ioc-group">
+              <Tag type={iocTagType(type)}>{type}</Tag>
+              <div className="incident-ioc-vals">
+                {vals.map((v, i) => <span key={i} className="mono incident-ioc">{v}</span>)}
+              </div>
             </div>
           ))}
         </div>
       )}
+
+      {/* Member articles — same boxed, clickable rows as "Articles Sharing
+          IOCs"; clicking opens that article's detail. */}
+      <div className="incident-articles">
+        <span className="incident-attrib-label">Articles</span>
+        {articles === null ? (
+          <div className="drill-loading"><span className="spinner" /></div>
+        ) : (
+          <div className="conn-list">
+            {articles.map(a => (
+              <button
+                key={a.id}
+                className="conn-item"
+                onClick={() => onOpenArticle && onOpenArticle(a.id)}
+                title="Open this article"
+              >
+                <span className={`dot dot-${a.status}`} />
+                <span className="conn-source">{a.source_name || '—'}</span>
+                <span className="conn-title">{a.title || '(no title)'}</span>
+                <time className="conn-date">
+                  {a.published_at ? new Date(a.published_at).toLocaleDateString('en-GB') : ''}
+                </time>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   )
 }

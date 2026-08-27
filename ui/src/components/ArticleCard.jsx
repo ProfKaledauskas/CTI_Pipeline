@@ -58,12 +58,16 @@ export default function ArticleCard({ article: a, selected, onSelect, onDelete, 
 
       <h3 className="card-title">{highlight(a.title || '(no title)', query)}</h3>
 
-      {a.summary && (
-        <p className="card-summary">
-          {highlight(a.summary.replace(/<[^>]+>/g, '').slice(0, 160), query)}
-          {a.summary.length > 160 ? '…' : ''}
-        </p>
-      )}
+      {(() => {
+        const desc = (a.ai_summary || a.summary || '').replace(/<[^>]+>/g, '')
+        if (!desc) return null
+        return (
+          <p className="card-summary">
+            {highlight(desc.slice(0, 180), query)}
+            {desc.length > 180 ? '…' : ''}
+          </p>
+        )
+      })()}
 
       {chips.length > 0 && (
         <div className="card-chips">

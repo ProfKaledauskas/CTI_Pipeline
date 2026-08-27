@@ -1,8 +1,41 @@
-.ops-shell {
+.ops-view {
   display: flex;
+  flex-direction: column;
   height: 100%;
   overflow: hidden;
+}
+
+.ops-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--sidebar);
+  flex-shrink: 0;
+}
+
+.ops-shell {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
   gap: 0;
+}
+
+.ops-group-label {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text3);
+  padding: 4px 2px 0;
+}
+.ops-group-label:not(:first-child) {
+  margin-top: 6px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
 }
 
 .ops-left {

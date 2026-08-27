@@ -101,8 +101,18 @@ export default function OpsView({ onStatsChange }) {
   })()
 
   return (
-    <div className="ops-shell">
+    <div className="ops-view">
+      <div className="ops-header">
+        <div>
+          <h2 className="intel-title">Pipeline Control</h2>
+          <p className="intel-sub">Run ingestion, watch live logs, and manage the corpus.</p>
+        </div>
+        <span className={`pipeline-badge badge-${status.status}`}>{status.status}</span>
+      </div>
+
+      <div className="ops-shell">
       <div className="ops-left">
+        <div className="ops-group-label">Run</div>
         {/* Full run card */}
         <div className="ops-card">
           <div className="ops-card-title">Full Run</div>
@@ -135,6 +145,7 @@ export default function OpsView({ onStatsChange }) {
           </div>
         </div>
 
+        <div className="ops-group-label">Maintenance</div>
         {/* Maintenance — filtered */}
         <div className="ops-card">
           <div className="ops-card-title">Clear Filtered</div>
@@ -191,6 +202,7 @@ export default function OpsView({ onStatsChange }) {
               })
           }
         </div>
+      </div>
       </div>
     </div>
   )

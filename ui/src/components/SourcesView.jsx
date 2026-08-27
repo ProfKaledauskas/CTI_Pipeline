@@ -95,9 +95,15 @@ export default function SourcesView({ onStatsChange }) {
 
   return (
     <div className="sources-shell">
-      <div className="sources-toolbar">
-        <span className="sources-count">{sources.length} source{sources.length !== 1 ? 's' : ''}</span>
-        <button className="btn btn-ghost" onClick={load}>↻ Refresh</button>
+      <div className="sources-header">
+        <div>
+          <h2 className="intel-title">Sources</h2>
+          <p className="intel-sub">Tracked feeds and sites, their ingestion health, and domains discovered in articles.</p>
+        </div>
+        <div className="sources-header-actions">
+          <span className="sources-count">{sources.length} source{sources.length !== 1 ? 's' : ''}</span>
+          <button className="btn feed-refresh-btn" onClick={load}>↻ Refresh</button>
+        </div>
       </div>
 
       <div className="sources-table-wrap">
@@ -143,7 +149,7 @@ export default function SourcesView({ onStatsChange }) {
                     {s.latest_article_at ? new Date(s.latest_article_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'}
                   </td>
                   <td>
-                    <button className="btn btn-ghost btn-danger-hover" title="Remove source"
+                    <button className="btn btn-danger-hover" title="Remove source"
                       onClick={() => deleteSource(s.id, s.name || s.domain)}>✕</button>
                   </td>
                 </tr>
@@ -167,7 +173,7 @@ export default function SourcesView({ onStatsChange }) {
                   <span className="disc-domain">{d.domain}</span>
                   <span className="disc-count">{d.citation_count} citation{d.citation_count !== 1 ? 's' : ''}</span>
                   <a className="disc-link" href={d.example_url} target="_blank" rel="noopener">{d.example_anchor || d.example_url}</a>
-                  <button className="btn btn-ghost" style={{ fontSize: 11 }}
+                  <button className="btn btn-primary disc-add"
                     onClick={() => addDiscovered(d.domain, `https://${d.domain}`)}>+ Add</button>
                 </div>
               ))}

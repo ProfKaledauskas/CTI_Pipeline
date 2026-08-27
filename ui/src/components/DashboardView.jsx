@@ -193,7 +193,7 @@ export default function DashboardView() {
         </button>
       </div>
 
-      {/* Stat cards */}
+      {/* Pipeline status stats — the platform's live totals, up top. */}
       {stats && (
         <div className="dash-stats">
           {[

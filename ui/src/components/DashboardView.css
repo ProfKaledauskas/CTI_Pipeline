@@ -21,7 +21,7 @@
 
 .dash-title { font-size: 14px; font-weight: 600; color: var(--text); }
 
-/* Stat row */
+/* Stat row — top of the dashboard, under the toolbar. */
 .dash-stats {
   display: flex;
   gap: 10px;
@@ -29,6 +29,7 @@
   border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
   background: var(--sidebar);
+  flex-shrink: 0;
 }
 
 .stat-card {

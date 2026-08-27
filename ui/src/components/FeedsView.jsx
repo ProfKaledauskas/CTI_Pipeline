@@ -92,16 +92,25 @@ export default function FeedsView() {
                   const key = `${x.type}:${x.value}`
                   const open = expanded === key
                   const label = [x.malware, x.threat_type].filter(Boolean).join(' · ')
+                  const expandable = x.article_count > 0
                   return (
                     <Fragment key={key}>
-                      <tr className={open ? 'row-open' : ''}>
-                        <td><Tag type={iocTagType(x.type)}>{x.type}</Tag></td>
+                      <tr
+                        className={open ? 'row-open' : ''}
+                        onClick={() => { if (expandable) setExpanded(open ? null : key) }}
+                        style={{ cursor: expandable ? 'pointer' : 'default' }}
+                      >
+                        <td>
+                          <span className={`row-caret ${open ? 'open' : ''}`}
+                            style={{ marginRight: 6, visibility: expandable ? 'visible' : 'hidden' }}>▸</span>
+                          <Tag type={iocTagType(x.type)}>{x.type}</Tag>
+                        </td>
                         <td className="mono ioc-cell" title={x.value}>{x.value}</td>
                         <td><span className="badge badge-feed">{x.feed_name}</span></td>
                         <td>{label || <span className="dim">—</span>}</td>
                         <td>
-                          {x.article_count > 0
-                            ? <button className="link-btn" onClick={() => setExpanded(open ? null : key)}>×{x.article_count}</button>
+                          {expandable
+                            ? <span className="link-btn">×{x.article_count}</span>
                             : <span className="dim">—</span>}
                         </td>
                       </tr>

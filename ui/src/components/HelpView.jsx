@@ -43,6 +43,20 @@ export default function HelpView() {
       <div className="help-content">
         <h1 className="help-title">Reference</h1>
 
+        <Section title="How Labeling Works">
+          <p className="help-p">The pipeline splits the work between an <strong>AI model</strong> and <strong>deterministic extraction</strong>, so each does what it is best at.</p>
+          <div className="help-tag-list">
+            <TagRow cls="tag-cyber" label="AI" desc="Reads the whole article and makes the context judgments: topics (the relevance gate), the sector attacked/targeted, the countries central to the event, the threat actors discussed, and a confidence score for each. One model call per article." />
+            <TagRow cls="tag-ip" label="Regex" desc="Extracts the exact indicators — CVEs, IPs, domains, URLs, hashes, emails, TTPs. The AI never sees or edits these, so indicator values stay deterministic and trustworthy for STIX export." />
+          </div>
+          <p className="help-p help-note">Actors named by the AI are canonicalized to MITRE names (e.g. "Midnight Blizzard" → APT29) so intrusion-set ids stay stable. Keyword/MITRE matching remains only as a fallback when AI labeling is disabled.</p>
+        </Section>
+
+        <Section title="Navigating the Platform">
+          <p className="help-p">The <strong>top bar</strong> switches views. <strong>Dashboard</strong> is the landing view — charts across the corpus, with live pipeline totals at the foot.</p>
+          <p className="help-p">In the <strong>Feed</strong>, articles are shown as a grid of boxes with filters down the left. Click any box to open it <strong>full-page</strong> — topics, categories with confidence, indicators, evidence, and connections — then use the <strong>← Back to feed</strong> arrow to return to the grid.</p>
+        </Section>
+
         <Section title="Article Status Colors">
           <p className="help-p">Each article carries a status dot indicating where it is in the pipeline.</p>
           <div className="help-color-list">
@@ -55,11 +69,11 @@ export default function HelpView() {
         </Section>
 
         <Section title="Category Tags">
-          <p className="help-p">Tags are auto-detected from article text using keyword patterns and the MITRE ATT&CK bundle.</p>
+          <p className="help-p">Context tags (country, sector, APT group) are chosen by the AI from the whole article; indicator tags (CVE, IP, hash, domain, URL, email, TTP…) are extracted by regex.</p>
           <div className="help-tag-list">
-            <TagRow cls="tag-country" label="Country"  desc="Nation mentioned as target, origin, or geopolitical context. Matched by name, demonym, capital, or known agency alias (e.g. FSB → Russia)." />
-            <TagRow cls="tag-sector"  label="Sector"   desc="CISA critical infrastructure sector matched by keyword (e.g. 'hospital' → Healthcare, 'pipeline transportation' → Energy)." />
-            <TagRow cls="tag-group"   label="APT Group" desc="Threat actor or ransomware group name matched from MITRE ATT&CK + curated fallback list. Alias-aware (e.g. 'Midnight Blizzard' → APT29)." />
+            <TagRow cls="tag-country" label="Country"  desc="Country central to the event — victim, attacker, or main geopolitical subject. The AI ignores countries that appear only in site boilerplate, contact info, or author bios." />
+            <TagRow cls="tag-sector"  label="Sector"   desc="CISA critical infrastructure sector actually attacked or targeted in the incident (not merely named in passing), judged from context by the AI." />
+            <TagRow cls="tag-group"   label="APT Group" desc="Threat actor or ransomware group the article attributes or discusses, named by the AI and canonicalized to its MITRE name (e.g. 'Midnight Blizzard' → APT29)." />
             <TagRow cls="tag-cve"     label="CVE"       desc="CVE identifier extracted directly from article text (e.g. CVE-2024-1234)." />
             <TagRow cls="tag-ip"      label="IP"        desc="IPv4 / IPv6 address or CIDR block extracted from article text." />
             <TagRow cls="tag-hash"    label="Hash"      desc="MD5 / SHA1 / SHA256 file hash extracted from article text." />
@@ -90,6 +104,11 @@ export default function HelpView() {
           </div>
         </Section>
 
+        <Section title="Attribution Confidence">
+          <p className="help-p">Separate from indicator confidence above, the AI reports how sure it is of its <strong>context labels</strong>. On the article detail pane, the <strong>Categories</strong> header shows an <strong>overall %</strong>, and each country / sector / group chip carries a small confidence number. High means the article states it plainly; low means it was hedged or inferred. These scores are exported as STIX <code>confidence</code> on the Report and its Intrusion-Set, Location, and Identity objects.</p>
+          <p className="help-p help-note">Older articles labeled before AI relabeling, or ones the AI has not re-scored, simply omit the confidence numbers.</p>
+        </Section>
+
         <Section title="CVEs Tab">
           <p className="help-p">The <strong>CVEs</strong> tab lists every enriched CVE, ranked by risk: <strong>KEV first, then EPSS probability</strong>. Each row shows its EPSS %, CVSS score, whether it also came from a feed, and how many of our articles mention it.</p>
           <p className="help-p">Click the <strong>article count</strong> to expand the exact articles that reference the CVE, each with its source, date, and extraction confidence. Use <strong>KEV only</strong> to focus on actively-exploited vulnerabilities, or the search box to jump to a CVE id. <strong>NVD ↗</strong> opens the official record.</p>
@@ -112,7 +131,7 @@ export default function HelpView() {
 
         <Section title="Adding a Source">
           <ol className="help-ol">
-            <li>Click <strong>+ Add Source</strong> in the sidebar.</li>
+            <li>Click <strong>+ Add Source</strong> in the top bar.</li>
             <li>Paste a feed URL (RSS/Atom) or a site homepage URL.</li>
             <li>The pipeline will detect the feed and register it automatically on the next run.</li>
             <li>To force-fetch a specific source immediately, go to <strong>Pipeline → Single Source</strong>, select the source, and click Start.</li>
@@ -134,28 +153,28 @@ export default function HelpView() {
           <p className="help-p" style={{ marginTop: 12 }}>The pipeline has three internal stages that run concurrently:</p>
           <ol className="help-ol">
             <li><strong>Gather</strong> — polls feeds, upserts new article URLs into the DB as <em>discovered</em>.</li>
-            <li><strong>Enrich</strong> — fetches each discovered article, extracts text/title/date, extracts IOCs, and classifies topics (dropping anything that matches no topic).</li>
-            <li><strong>Categorize</strong> — runs country/sector/group matching on enriched articles and stores results.</li>
+            <li><strong>Enrich</strong> — fetches each discovered article, extracts text/title/date, regex-extracts IOCs, and runs the AI labeler for topics, sectors, countries, actors and confidence (dropping anything the AI finds not intel-relevant as <em>filtered</em>).</li>
+            <li><strong>Relabel</strong> — articles whose AI call failed are parked as <em>pending</em> and drained by a periodic re-label pass; no article is re-fetched to retry labeling.</li>
           </ol>
         </Section>
 
         <Section title="Topics & Relevance">
-          <p className="help-p">This platform aggregates <strong>intelligence across domains</strong>, not just cyber. Every enriched article is classified into one or more <strong>topics</strong>. An article that matches <strong>no</strong> topic is treated as noise and marked <em>filtered</em> with reason <code>no intel relevance</code>. The topic classifier <em>is</em> the relevance gate — there is no separate cyber-only filter.</p>
+          <p className="help-p">This platform aggregates <strong>intelligence across domains</strong>, not just cyber. The AI reads each enriched article and assigns one or more <strong>topics</strong> from context. An article the AI judges to belong to <strong>no</strong> topic is treated as noise and marked <em>filtered</em> with reason <code>no intel relevance</code>. The topic judgment <em>is</em> the relevance gate — there is no separate cyber-only filter.</p>
           <div className="help-tag-list">
-            <TagRow cls="tag-cyber"     label="Cyber"     desc="Cyberattacks, malware, breaches, vulnerabilities, threat actors. Reuses the vetted ~200-term security keyword list." />
+            <TagRow cls="tag-cyber"     label="Cyber"     desc="Cyberattacks, malware, breaches, vulnerabilities, threat actors." />
             <TagRow cls="tag-political" label="Political"  desc="Elections, diplomacy, sanctions, government/policy, geopolitics, disinformation." />
             <TagRow cls="tag-terrorism" label="Terrorism"  desc="Terrorist attacks, extremism, radicalization, designated groups." />
             <TagRow cls="tag-military"  label="Military & Espionage" desc="Armed conflict, strikes, defense operations, plus spying, surveillance and intelligence ops." />
           </div>
-          <p className="help-p" style={{ marginTop: 12 }}>Specialist security publishers (BleepingComputer, The Register, Krebs…) are still <strong>exempt</strong> — they always pass, labeled <span className="tag tag-cyber">Cyber</span>. Topics appear on every article card and in the detail pane, and you can filter the feed by topic. New topics are easy to add — one keyword list in <code>analysis/topics.py</code>.</p>
+          <p className="help-p" style={{ marginTop: 12 }}>Topics appear on every article card and in the detail pane, and you can filter the feed by topic.</p>
         </Section>
 
         <Section title="Evidence Snippets">
-          <p className="help-p">On the article detail pane, <strong>Evidence</strong> shows the sentence that triggered each category match. The matched keyword is highlighted in the tag color. If a sector matched on a keyword that differs from the display name (e.g. "banking" → Financial Services) the actual matched word is highlighted, not the label.</p>
+          <p className="help-p">On the article detail pane, <strong>Evidence</strong> shows the sentence in the article that mentions each category label, with the matching phrase highlighted in the tag color — so you can see where an AI-assigned country, sector, or actor actually appears in the text.</p>
         </Section>
 
         <Section title="MITRE ATT&amp;CK Integration">
-          <p className="help-p">The pipeline downloads the MITRE ATT&CK STIX bundle on startup (cached locally for <code>MITRE_BUNDLE_MAX_AGE_DAYS</code>). It extracts intrusion-set names and all known aliases. This is used for APT group detection only — CVEs and techniques are not imported.</p>
+          <p className="help-p">The pipeline downloads the MITRE ATT&CK STIX bundle on startup (cached locally for <code>MITRE_BUNDLE_MAX_AGE_DAYS</code>) and extracts intrusion-set names and all known aliases. This alias index <strong>canonicalizes the actor names the AI returns</strong> (e.g. "Cozy Bear" → APT29) so STIX intrusion-set ids stay stable. The same index also powers the keyword fallback when AI labeling is turned off.</p>
         </Section>
       </div>
     </div>

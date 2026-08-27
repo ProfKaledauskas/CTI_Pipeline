@@ -72,10 +72,19 @@ export default function CvesView() {
             {rows.map(c => {
               const open = expanded === c.cve
               const epss = c.epss != null ? Math.round(c.epss * 100) : null
+              const expandable = c.article_count > 0
               return (
                 <Fragment key={c.cve}>
-                  <tr className={open ? 'row-open' : ''}>
-                    <td className="mono">{c.cve}</td>
+                  <tr
+                    className={open ? 'row-open' : ''}
+                    onClick={() => { if (expandable) setExpanded(open ? null : c.cve) }}
+                    style={{ cursor: expandable ? 'pointer' : 'default' }}
+                  >
+                    <td className="mono">
+                      <span className={`row-caret ${open ? 'open' : ''}`}
+                        style={{ marginRight: 6, visibility: expandable ? 'visible' : 'hidden' }}>▸</span>
+                      {c.cve}
+                    </td>
                     <td>
                       {c.in_kev && <span className="badge badge-kev">KEV</span>}
                       {!c.in_kev && epss != null && epss >= 50 && <span className="badge badge-warn">high</span>}
@@ -85,12 +94,12 @@ export default function CvesView() {
                     <td>{c.cvss_score != null ? c.cvss_score : <span className="dim">—</span>}</td>
                     <td>{c.from_feed ? <span className="badge badge-feed" title="Also from a structured feed (e.g. CISA KEV)">FEED</span> : <span className="dim">—</span>}</td>
                     <td>
-                      {c.article_count > 0
-                        ? <button className="link-btn" onClick={() => setExpanded(open ? null : c.cve)}>{c.article_count} article{c.article_count !== 1 ? 's' : ''}</button>
+                      {expandable
+                        ? <span className="link-btn">{c.article_count} article{c.article_count !== 1 ? 's' : ''}</span>
                         : <span className="dim">0</span>}
                     </td>
                     <td>
-                      <a className="btn btn-ghost btn-xs" href={`https://nvd.nist.gov/vuln/detail/${c.cve}`} target="_blank" rel="noopener">NVD ↗</a>
+                      <a className="btn btn-ghost btn-xs" href={`https://nvd.nist.gov/vuln/detail/${c.cve}`} target="_blank" rel="noopener" onClick={e => e.stopPropagation()}>NVD ↗</a>
                     </td>
                   </tr>
                   {open && (

@@ -5,6 +5,46 @@
   flex-shrink: 0;
 }
 
+/* Rail variant — vertical, always open, fills the left column. */
+.filterbar-rail {
+  border-bottom: none;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.filterbar-rail .filterbar-toggle-row {
+  padding: 14px 16px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.filterbar-rail-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text2);
+}
+.filterbar-rail .filterbar-grid {
+  grid-template-columns: 1fr;
+  gap: 12px;
+  padding: 12px 16px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+/* Keep the two date inputs from forcing horizontal overflow in the rail. */
+.filterbar-rail .filter-date-group { flex-wrap: wrap; }
+.filterbar-rail .filter-date { min-width: 120px; }
+.filterbar-rail .filter-field { gap: 5px; }
+.filterbar-rail .filter-label { font-size: 11px; }
+.filterbar-rail .filter-select,
+.filterbar-rail .filter-date {
+  padding: 7px 9px;
+  font-size: 13px;
+}
+
 /* Toggle row — always visible */
 .filterbar-toggle-row {
   display: flex;

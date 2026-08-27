@@ -19,9 +19,11 @@ const SORT_OPTS = [
 
 const EMPTY = { status: '', source: '', sort: '', dateFrom: '', dateTo: '', topic: '', country: '', sector: '', group: '' }
 
-export default function FilterBar({ filters, setFilters, taxonomy }) {
+export default function FilterBar({ filters, setFilters, taxonomy, variant }) {
+  const rail = variant === 'rail'
   const [sources, setSources] = useState([])
-  const [open, setOpen] = useState(false)
+  // In the rail the fields are always shown; the top-bar variant toggles.
+  const [open, setOpen] = useState(rail)
 
   useEffect(() => {
     fetch('/api/sources')
@@ -32,15 +34,23 @@ export default function FilterBar({ filters, setFilters, taxonomy }) {
 
   const set = (key, val) => setFilters(f => ({ ...f, [key]: val }))
   const activeCount = Object.values(filters).filter(Boolean).length
+  const showFields = rail || open
 
   return (
-    <div className={`filterbar ${open ? 'filterbar-open' : ''}`}>
+    <div className={`filterbar ${rail ? 'filterbar-rail' : ''} ${open ? 'filterbar-open' : ''}`}>
       <div className="filterbar-toggle-row">
-        <button className="filterbar-toggle-btn" onClick={() => setOpen(o => !o)}>
-          <span className="filterbar-toggle-icon">{open ? '▾' : '▸'}</span>
-          Filters
-          {activeCount > 0 && <span className="filterbar-badge">{activeCount}</span>}
-        </button>
+        {rail ? (
+          <span className="filterbar-rail-title">
+            Filters
+            {activeCount > 0 && <span className="filterbar-badge">{activeCount}</span>}
+          </span>
+        ) : (
+          <button className="filterbar-toggle-btn" onClick={() => setOpen(o => !o)}>
+            <span className="filterbar-toggle-icon">{open ? '▾' : '▸'}</span>
+            Filters
+            {activeCount > 0 && <span className="filterbar-badge">{activeCount}</span>}
+          </button>
+        )}
 
         {activeCount > 0 && (
           <button className="btn btn-ghost filter-clear" onClick={() => setFilters(EMPTY)}>
@@ -49,7 +59,7 @@ export default function FilterBar({ filters, setFilters, taxonomy }) {
         )}
       </div>
 
-      {open && (
+      {showFields && (
         <div className="filterbar-grid">
           <Field label="Status">
             <select className="filter-select" value={filters.status} onChange={e => set('status', e.target.value)}>
