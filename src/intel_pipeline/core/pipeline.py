@@ -17,12 +17,14 @@ one Postgres connection pool and one HTTP client:
    countries/sectors/threat-groups. CPU-bound keyword matching.
 
 Stages 2 and 3 do not talk to each other directly. They pull work from
-the ``articles`` table with ``SELECT ... FOR UPDATE SKIP LOCKED`` (see
-``get_pending_articles`` / ``get_uncategorized_articles``), so Postgres
-hands each worker a disjoint batch and no two workers ever grab the same
-row. That makes the worker pools a self-balancing job queue: add threads
-(or even a second process/machine against the same DB) and throughput
-scales without any extra coordination code.
+the ``articles`` table with ``SELECT ... FOR UPDATE SKIP LOCKED``. Because
+that row lock is released as soon as the batch is fetched (long before the
+slow per-article work finishes), enrich additionally *claims* each batch by
+stamping ``enrich_claimed_at`` in the same statement (see
+``get_pending_articles``), so other workers skip in-flight rows instead of
+re-fetching them. That makes the worker pools a self-balancing job queue:
+add threads (or even a second process/machine against the same DB) and
+throughput scales without any extra coordination code.
 
 Scaling knobs: INTEL_ENRICH_WORKERS, INTEL_CATEGORIZE_WORKERS, and the
 pool ``max_size`` below.
@@ -58,6 +60,7 @@ from ..config import (
     CATEGORIZE_LIMIT_PER_RUN,
     CVE_ENRICH_ENABLED,
     DATABASE_DSN,
+    ENRICH_CLAIM_LEASE_SECONDS,
     ENRICH_LIMIT_PER_RUN,
     FEED_FETCH_INTERVAL_SECONDS,
     FEED_FILE,
@@ -555,7 +558,10 @@ def _enrich_batch(
     """Grab a locked batch of articles, enrich them, return count processed."""
     with pool.connection() as conn:
         articles = get_pending_articles(
-            conn, ENRICH_LIMIT_PER_RUN, source_id=source_id
+            conn,
+            ENRICH_LIMIT_PER_RUN,
+            source_id=source_id,
+            claim_lease_seconds=ENRICH_CLAIM_LEASE_SECONDS,
         )
 
     if not articles:
@@ -724,6 +730,7 @@ def _enrich_batch(
             # categorize stage fills sectors/countries/groups by regex.
             article_title = extracted.title or article.get("title")
             categories_json = None
+            ai_summary = None
             if AI_LABELING_ENABLED:
                 try:
                     ai = label_article(
@@ -763,6 +770,7 @@ def _enrich_batch(
                     processed += 1
                     continue
                 topics = ai["topics"]
+                ai_summary = ai.get("summary") or None
                 if topics:
                     categories_json = json_dump(
                         {
@@ -802,6 +810,7 @@ def _enrich_batch(
                     simhash_bands=bands,
                     topics_json=json_dump(topics),
                     categories_json=categories_json,
+                    ai_summary=ai_summary,
                 )
                 # Normalized IOCs for cross-article correlation / confidence.
                 upsert_article_indicators(
@@ -933,6 +942,7 @@ def _relabel_pending_batch(pool, stop_event) -> int:
                 topics_json=json_dump(topics),
                 categories_json=categories_json,
                 relevant=bool(topics),
+                ai_summary=ai.get("summary") or None,
             )
         logger.info(
             "Re-labeled pending id=%s -> %s",
@@ -1188,8 +1198,9 @@ def run_pipeline(
         threads.append(t)
 
     # --- Enrich worker threads ---
-    # Each worker runs the same batch function; SKIP LOCKED in
-    # get_pending_articles keeps their batches disjoint (see module docstring).
+    # Each worker runs the same batch function; get_pending_articles claims the
+    # rows it selects (enrich_claimed_at lease) so batches stay disjoint even
+    # while a batch is being processed (see module docstring).
     if run_enrich:
         for i in range(ENRICH_WORKERS):
             t = threading.Thread(

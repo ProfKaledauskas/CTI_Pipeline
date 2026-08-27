@@ -39,7 +39,7 @@ from .topics import TOPIC_KEYS
 
 logger = logging.getLogger(__name__)
 
-_MAX_OUTPUT_TOKENS = 1000
+_MAX_OUTPUT_TOKENS = 1200  # labels + confidence maps + a short summary
 _DEFAULT_CONFIDENCE = 0.6  # neutral fallback when the model omits a score
 
 # Canonical label sets the model output is snapped to.
@@ -79,6 +79,7 @@ _SYSTEM_PROMPT = (
     '  "sectors":    critical-infrastructure sectors attacked or targeted.\n'
     '  "countries":  countries central to the event.\n'
     '  "actors":     named threat actors / groups responsible or involved.\n'
+    '  "summary":    a short neutral factual summary of the article.\n'
     '  "confidence": your certainty in the labels (object, see below).\n\n'
     "Rules:\n"
     "- topics: a subset of cyber, political, terrorism, military. EMPTY when "
@@ -104,6 +105,9 @@ _SYSTEM_PROMPT = (
     "NOT infer an actor from an incidental product or brand mention (for "
     "example, 'Google Play' is NOT the 'Play' ransomware group). EMPTY if "
     "none.\n"
+    "- summary: 1-2 plain factual sentences — what happened, who is involved, "
+    "and the impact. Write it from the article body even when topics is empty. "
+    "No marketing or opinion; do not start with 'This article'.\n"
     "- confidence: how sure you are, each a number from 0.0 to 1.0. Shape: "
     '{"overall": <whole-article label certainty>, "actors": {<actor>: '
     "<score>}, \"sectors\": {<sector>: <score>}, \"countries\": {<country>: "
@@ -295,11 +299,15 @@ def _normalize(parsed: dict) -> dict:
         ),
     }
 
+    raw_summary = parsed.get("summary")
+    summary = raw_summary.strip()[:600] if isinstance(raw_summary, str) else ""
+
     return {
         "topics": topics,
         "sectors": sectors,
         "countries": countries,
         "actors": actors,
+        "summary": summary,
         "confidence": confidence,
     }
 
@@ -313,8 +321,9 @@ def label_article(
 ) -> dict:
     """Classify an article with one OpenRouter call.
 
-    Returns ``{"topics", "sectors", "countries", "actors", "confidence",
-    "usage", "model"}``. Empty ``topics`` means *not intel-relevant* (the
+    Returns ``{"topics", "sectors", "countries", "actors", "summary",
+    "confidence", "usage", "model"}``. Empty ``topics`` means *not
+    intel-relevant* (the
     caller filters it). Raises :class:`AiLabelError` on unrecoverable failure
     so the caller can park the article as ``pending`` for a later retry.
 
@@ -335,3 +344,47 @@ def label_article(
     result["usage"] = usage
     result["model"] = model_name
     return result
+
+
+_INCIDENT_SYSTEM_PROMPT = (
+    "You are a threat-intelligence editor. You are given several news articles "
+    "that all cover the SAME incident or campaign. Write ONE neutral, factual "
+    "summary of the incident as a whole in 1-3 sentences: what happened, who "
+    "or what is affected, and the threat actor if named. Do not refer to 'the "
+    "articles' or 'reports'. Return STRICT JSON only (no prose, no code "
+    'fences): {"summary": "..."}.'
+)
+
+
+def summarize_incident(members, *, model: str | None = None) -> str:
+    """Best-effort one-paragraph description of an incident from its member
+    articles. ``members`` is an iterable of dicts with ``title`` and
+    ``summary``. Returns ``""`` on any failure — incident summaries are a
+    nice-to-have, never blocking the clustering job.
+    """
+    if not config.OPENROUTER_API_KEY:
+        return ""
+    model = model or config.AI_LABEL_MODEL
+
+    lines: list[str] = []
+    for m in list(members)[:8]:
+        title = (m.get("title") or "").strip()
+        summ = (m.get("summary") or "").strip()[:300]
+        if title or summ:
+            lines.append(f"- {title}\n  {summ}".rstrip())
+    if not lines:
+        return ""
+
+    messages = [
+        {"role": "system", "content": _INCIDENT_SYSTEM_PROMPT},
+        {
+            "role": "user",
+            "content": "ARTICLES ABOUT ONE INCIDENT:\n" + "\n".join(lines),
+        },
+    ]
+    try:
+        parsed, _usage, _model = _request(messages, model)
+    except AiLabelError:
+        return ""
+    raw = parsed.get("summary")
+    return raw.strip()[:600] if isinstance(raw, str) else ""

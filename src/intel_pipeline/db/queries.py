@@ -214,6 +214,8 @@ def init_db(conn: psycopg.Connection) -> None:
         first_seen_at TIMESTAMPTZ,
         last_seen_at TIMESTAMPTZ,
         title TEXT,
+        description TEXT,
+        members_hash TEXT,
         top_actors_json TEXT,
         top_cves_json TEXT,
         key_iocs_json TEXT,
@@ -223,6 +225,18 @@ def init_db(conn: psycopg.Connection) -> None:
         REFERENCES incidents(id) ON DELETE SET NULL;
     CREATE INDEX IF NOT EXISTS idx_articles_incident
         ON articles(incident_id);
+
+    -- AI-written one-liner summarizing the article from its full text
+    -- (folded into the labeling call, so near-free). Falls back to the RSS
+    -- summary in the UI when absent.
+    ALTER TABLE articles ADD COLUMN IF NOT EXISTS ai_summary TEXT;
+    -- Lease timestamp: an enrich worker claims a batch by stamping this, so
+    -- other workers skip in-flight rows (see get_pending_articles).
+    ALTER TABLE articles ADD COLUMN IF NOT EXISTS enrich_claimed_at TIMESTAMPTZ;
+    -- AI incident description + the membership hash it was written for, so a
+    -- periodic recompute only re-summarizes clusters whose members changed.
+    ALTER TABLE incidents ADD COLUMN IF NOT EXISTS description TEXT;
+    ALTER TABLE incidents ADD COLUMN IF NOT EXISTS members_hash TEXT;
     """
 
     with conn.cursor() as cur:
@@ -920,24 +934,46 @@ def get_pending_articles(
     conn: psycopg.Connection,
     limit: int,
     source_id: int | None = None,
+    claim_lease_seconds: int = 1800,
 ) -> list[dict]:
+    """Atomically claim and return a batch of discovered articles to enrich.
+
+    The selected rows are stamped ``enrich_claimed_at = NOW()`` in the SAME
+    statement that picks them, so concurrent enrich workers skip them for the
+    lease window even though the ``SKIP LOCKED`` row lock is released the instant
+    this returns (long before the slow per-article fetch finishes). Without the
+    claim, the other workers re-grab rows still being processed and fetch each
+    article N times. A claim older than ``claim_lease_seconds`` is treated as
+    abandoned (a crashed worker) and becomes eligible again — the pipeline has
+    no path that leaves a row ``discovered`` on purpose, so this only ever
+    reclaims genuinely stuck work.
+    """
     source_clause = "AND a.source_id = %s" if source_id is not None else ""
     limit_clause = "LIMIT %s" if limit > 0 else "LIMIT 50"
     query = f"""
-    SELECT a.*
-    FROM articles a
-    LEFT JOIN sources s ON s.id = a.source_id
-    WHERE a.article_text IS NULL
-      AND a.status = 'discovered'
-      {source_clause}
-    ORDER BY COALESCE(s.priority, 5) ASC,
-             COALESCE(a.published_at, a.first_seen_at) DESC NULLS LAST,
-             a.id DESC
-    {limit_clause}
-    FOR UPDATE OF a SKIP LOCKED
+    WITH picked AS (
+        SELECT a.id
+        FROM articles a
+        LEFT JOIN sources s ON s.id = a.source_id
+        WHERE a.article_text IS NULL
+          AND a.status = 'discovered'
+          AND (a.enrich_claimed_at IS NULL
+               OR a.enrich_claimed_at < NOW() - make_interval(secs => %s))
+          {source_clause}
+        ORDER BY COALESCE(s.priority, 5) ASC,
+                 COALESCE(a.published_at, a.first_seen_at) DESC NULLS LAST,
+                 a.id DESC
+        {limit_clause}
+        FOR UPDATE OF a SKIP LOCKED
+    )
+    UPDATE articles a
+    SET enrich_claimed_at = NOW()
+    FROM picked
+    WHERE a.id = picked.id
+    RETURNING a.*
     """
 
-    params: list = []
+    params: list = [claim_lease_seconds]
     if source_id is not None:
         params.append(source_id)
     if limit > 0:
@@ -946,6 +982,7 @@ def get_pending_articles(
     with conn.cursor() as cur:
         cur.execute(query, params)
         rows = cur.fetchall()
+    conn.commit()  # persist the claim so other workers see it immediately
 
     return rows
 
@@ -964,6 +1001,7 @@ def mark_article_enriched(
     simhash_bands: tuple[int, int, int, int] | None = None,
     topics_json: str | None = None,
     categories_json: str | None = None,
+    ai_summary: str | None = None,
 ) -> None:
     # When categories are supplied (AI path labels topics+sectors+countries in
     # one shot), write them here and mark reviewed so the regex categorize
@@ -981,6 +1019,7 @@ def mark_article_enriched(
         topics_json = %s,
         categories_json = COALESCE(%s, categories_json),
         categories_reviewed = (%s::text IS NOT NULL) OR categories_reviewed,
+        ai_summary = COALESCE(%s, ai_summary),
         simhash_b0 = %s, simhash_b1 = %s,
         simhash_b2 = %s, simhash_b3 = %s,
         fetched_at = NOW(),
@@ -1003,6 +1042,7 @@ def mark_article_enriched(
                 topics_json,
                 categories_json,
                 categories_json,
+                ai_summary,
                 b0,
                 b1,
                 b2,
@@ -1101,6 +1141,7 @@ def apply_ai_labels(
     topics_json: str,
     categories_json: str,
     relevant: bool,
+    ai_summary: str | None = None,
 ) -> None:
     """Write AI labels onto an already-stored article (re-label of a 'pending'
     article, or a backfill of an 'enriched' one). Zero topics demotes it to
@@ -1112,6 +1153,7 @@ def apply_ai_labels(
         SET topics_json = %s,
             categories_json = %s,
             categories_reviewed = TRUE,
+            ai_summary = COALESCE(%s, ai_summary),
             status = 'enriched',
             error = NULL,
             fetched_at = NOW()
@@ -1123,13 +1165,16 @@ def apply_ai_labels(
         SET topics_json = %s,
             categories_json = %s,
             categories_reviewed = TRUE,
+            ai_summary = COALESCE(%s, ai_summary),
             status = 'filtered',
             error = 'no intel relevance',
             fetched_at = NOW()
         WHERE id = %s AND status IN ('pending', 'enriched', 'filtered')
         """
     with conn.cursor() as cur:
-        cur.execute(query, (topics_json, categories_json, article_id))
+        cur.execute(
+            query, (topics_json, categories_json, ai_summary, article_id)
+        )
     conn.commit()
 
 
@@ -1622,8 +1667,8 @@ def list_incidents(
         cur.execute(
             """
             SELECT id, article_count, source_count, first_seen_at,
-                   last_seen_at, title, top_actors_json, top_cves_json,
-                   key_iocs_json
+                   last_seen_at, title, description, top_actors_json,
+                   top_cves_json, key_iocs_json
             FROM incidents
             ORDER BY article_count DESC, last_seen_at DESC NULLS LAST
             LIMIT %s OFFSET %s
@@ -1639,8 +1684,8 @@ def get_incident(conn: psycopg.Connection, incident_id: int) -> dict | None:
         cur.execute(
             """
             SELECT id, article_count, source_count, first_seen_at,
-                   last_seen_at, title, top_actors_json, top_cves_json,
-                   key_iocs_json, updated_at
+                   last_seen_at, title, description, top_actors_json,
+                   top_cves_json, key_iocs_json, updated_at
             FROM incidents WHERE id = %s
             """,
             (incident_id,),

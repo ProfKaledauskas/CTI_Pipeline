@@ -147,6 +147,14 @@ MAX_PLAINTEXT_URLS_PER_SITEMAP = int(
 
 # 0 = process all pending
 ENRICH_LIMIT_PER_RUN = int(os.getenv("INTEL_ENRICH_LIMIT_PER_RUN", "0"))
+# Each enrich batch atomically CLAIMS the rows it selects (stamps
+# articles.enrich_claimed_at) so the other enrich workers skip in-flight rows
+# even after the SKIP LOCKED row lock releases. A claim older than this many
+# seconds is treated as abandoned (a crashed worker) and becomes reclaimable.
+# Must comfortably exceed the time to process one batch.
+ENRICH_CLAIM_LEASE_SECONDS = int(
+    os.getenv("INTEL_ENRICH_CLAIM_LEASE_SECONDS", "1800")
+)
 CATEGORIZE_LIMIT_PER_RUN = int(
     os.getenv("INTEL_CATEGORIZE_LIMIT_PER_RUN", "0")
 )
@@ -260,4 +268,17 @@ AI_RELABEL_INTERVAL_SECONDS = int(
 )
 AI_RELABEL_LIMIT_PER_RUN = int(
     os.getenv("INTEL_AI_RELABEL_LIMIT_PER_RUN", "50")
+)
+
+# AI-written incident descriptions (one cheap call per NEW/changed cluster;
+# cached by membership hash across recomputes). Defaults to whatever the
+# labeling flag is. The per-run cap bounds a cold first recompute.
+AI_INCIDENT_SUMMARY_ENABLED = (
+    os.getenv("INTEL_AI_INCIDENT_SUMMARY_ENABLED", "").strip().lower()
+    not in ("0", "false", "no")
+    if os.getenv("INTEL_AI_INCIDENT_SUMMARY_ENABLED", "").strip()
+    else AI_LABELING_ENABLED
+)
+AI_INCIDENT_SUMMARY_MAX_PER_RUN = int(
+    os.getenv("INTEL_AI_INCIDENT_SUMMARY_MAX_PER_RUN", "250")
 )

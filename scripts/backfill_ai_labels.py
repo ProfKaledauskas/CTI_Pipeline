@@ -167,6 +167,7 @@ def main() -> int:
                                 topics_json=json.dumps(topics),
                                 categories_json=json.dumps(cats),
                                 relevant=bool(topics),
+                                ai_summary=got.get("summary") or None,
                             )
 
                     done += 1

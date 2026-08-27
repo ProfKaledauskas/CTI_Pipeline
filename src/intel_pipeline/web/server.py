@@ -470,6 +470,7 @@ def list_articles(
             a.canonical_url,
             a.title,
             a.summary,
+            a.ai_summary,
             a.published_at,
             a.status,
             a.indicators_json,
@@ -647,6 +648,126 @@ def get_article(article_id: int):
         article["rich_indicators"] = []
 
     return article
+
+
+@app.get("/api/articles/{article_id}/connections")
+def get_article_connections(
+    article_id: int,
+    limit: int = Query(10, ge=1, le=50),
+):
+    """Related intelligence for one article — powers the detail's Connections:
+
+    * ``similar``     — articles that share a threat actor (same campaign angle).
+    * ``shared_iocs`` — articles that cite one of this article's indicators.
+    * ``incident``    — the incident cluster this article belongs to (or null).
+    """
+    similar: list[dict] = []
+    shared: list[dict] = []
+    incident: dict | None = None
+    try:
+        with _get_conn() as conn:
+            with conn.cursor() as cur:
+                # Actors of this article (from its AI categories).
+                cur.execute(
+                    "SELECT categories_json FROM articles WHERE id = %s",
+                    (article_id,),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    raise HTTPException(
+                        status_code=404, detail="Article not found"
+                    )
+                actors: list[str] = []
+                if row.get("categories_json"):
+                    try:
+                        cats = json.loads(row["categories_json"]) or {}
+                        actors = cats.get("groups") or []
+                    except (json.JSONDecodeError, TypeError):
+                        actors = []
+
+                # Similar: shares >=1 actor (distinct from raw IOC overlap).
+                if actors:
+                    cur.execute(
+                        """
+                        SELECT a.id, a.title,
+                               COALESCE(a.canonical_url, a.url) AS url,
+                               a.published_at, s.name AS source_name
+                        FROM articles a
+                        LEFT JOIN sources s ON s.id = a.source_id
+                        WHERE a.id <> %s
+                          AND a.status = 'enriched'
+                          AND a.categories_json IS NOT NULL
+                          AND (a.categories_json::jsonb -> 'groups')
+                              ?| %s::text[]
+                        ORDER BY a.published_at DESC NULLS LAST
+                        LIMIT %s
+                        """,
+                        (article_id, actors, limit),
+                    )
+                    similar = [dict(r) for r in cur.fetchall()]
+
+                # Shared IOCs: other articles citing the same indicators.
+                cur.execute(
+                    """
+                    SELECT a.id, a.title,
+                           COALESCE(a.canonical_url, a.url) AS url,
+                           a.published_at, s.name AS source_name,
+                           COUNT(DISTINCT ai2.indicator_id) AS shared
+                    FROM article_indicators ai1
+                    JOIN article_indicators ai2
+                      ON ai2.indicator_id = ai1.indicator_id
+                     AND ai2.article_id <> ai1.article_id
+                    JOIN articles a ON a.id = ai2.article_id
+                    LEFT JOIN sources s ON s.id = a.source_id
+                    WHERE ai1.article_id = %s
+                      AND a.status = 'enriched'
+                    GROUP BY a.id, a.title, a.canonical_url, a.url,
+                             a.published_at, s.name
+                    ORDER BY shared DESC, a.published_at DESC NULLS LAST
+                    LIMIT %s
+                    """,
+                    (article_id, limit),
+                )
+                shared = [dict(r) for r in cur.fetchall()]
+
+                # Incident membership.
+                cur.execute(
+                    """
+                    SELECT i.id, i.title, i.article_count, i.source_count,
+                           i.first_seen_at, i.last_seen_at
+                    FROM articles a
+                    JOIN incidents i ON i.id = a.incident_id
+                    WHERE a.id = %s
+                    """,
+                    (article_id,),
+                )
+                inc_row = cur.fetchone()
+                if inc_row:
+                    incident = dict(inc_row)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error(
+            "DB error fetching connections for %s: %s", article_id, exc
+        )
+        raise HTTPException(status_code=500, detail="Database error")
+
+    def _iso(items: list[dict]) -> list[dict]:
+        for it in items:
+            if it.get("published_at"):
+                it["published_at"] = it["published_at"].isoformat()
+        return items
+
+    if incident:
+        for f in ("first_seen_at", "last_seen_at"):
+            if incident.get(f):
+                incident[f] = incident[f].isoformat()
+
+    return {
+        "similar": _iso(similar),
+        "shared_iocs": _iso(shared),
+        "incident": incident,
+    }
 
 
 class AddSourceRequest(BaseModel):

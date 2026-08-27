@@ -12,13 +12,20 @@ An IOC cited by more than ``max_fanout`` articles is treated as too generic to
 link on. The whole thing is a periodic full recompute.
 """
 
+import hashlib
 import json
 import logging
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 
-from ..config import INCIDENT_MAX_IOC_FANOUT, INCIDENT_WINDOW_DAYS
+from ..config import (
+    AI_INCIDENT_SUMMARY_ENABLED,
+    AI_INCIDENT_SUMMARY_MAX_PER_RUN,
+    INCIDENT_MAX_IOC_FANOUT,
+    INCIDENT_WINDOW_DAYS,
+)
 from ..utils import is_periodic_digest
+from .ai_labeler import summarize_incident
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +102,7 @@ def cluster_incidents(
             cur.execute(
                 """
                 SELECT id, COALESCE(published_at, first_seen_at) AS dt,
-                       source_id, title, categories_json
+                       source_id, title, summary, ai_summary, categories_json
                 FROM articles
                 WHERE status = 'enriched' AND canonical_id IS NULL
                 """
@@ -208,8 +215,20 @@ def cluster_incidents(
             if root in incidents and cnt >= 2:
                 key_iocs[root][f"{ioc_type}:{value}"] = cnt
 
+    # AI descriptions, cached by exact membership so a recompute only pays for
+    # clusters that are new or whose article set changed.
+    member_hashes = {
+        root: _members_hash(members) for root, members in incidents.items()
+    }
+    descriptions: dict[int, str] = {}
+    if AI_INCIDENT_SUMMARY_ENABLED:
+        descriptions = _incident_descriptions(
+            pool, incidents, arts, member_hashes
+        )
+
     written = _write_incidents(
-        pool, incidents, arts, actors, cves_by_art, key_iocs
+        pool, incidents, arts, actors, cves_by_art, key_iocs,
+        descriptions, member_hashes,
     )
     clustered = sum(len(m) for m in incidents.values())
     logger.info(
@@ -220,10 +239,66 @@ def cluster_incidents(
     return {"incidents": written, "clustered_articles": clustered}
 
 
+def _members_hash(members) -> str:
+    """Stable fingerprint of a cluster's article set (order-independent)."""
+    joined = ",".join(str(a) for a in sorted(members))
+    return hashlib.sha1(joined.encode()).hexdigest()
+
+
+def _incident_descriptions(
+    pool, incidents, arts, member_hashes
+) -> dict[int, str]:
+    """Return {root: description}. Reuses the stored description for any cluster
+    whose membership is unchanged; generates (up to a per-run cap) for the rest
+    from the members' AI/RSS summaries."""
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT members_hash, description FROM incidents "
+                "WHERE members_hash IS NOT NULL AND description IS NOT NULL"
+            )
+            cache = {
+                r["members_hash"]: r["description"] for r in cur.fetchall()
+            }
+
+    out: dict[int, str] = {}
+    generated = 0
+    for root, members in incidents.items():
+        cached = cache.get(member_hashes[root])
+        if cached:
+            out[root] = cached
+            continue
+        if generated >= AI_INCIDENT_SUMMARY_MAX_PER_RUN:
+            continue  # leave blank; a later recompute fills it in
+        ordered = sorted(
+            members,
+            key=lambda a: arts[a]["dt"] or _FAR_FUTURE,
+            reverse=True,
+        )
+        payload = [
+            {
+                "title": arts[a]["title"],
+                "summary": arts[a].get("ai_summary")
+                or arts[a].get("summary"),
+            }
+            for a in ordered
+        ]
+        desc = summarize_incident(payload)
+        if desc:
+            out[root] = desc
+            generated += 1
+    if generated:
+        logger.info("Generated %s new incident descriptions", generated)
+    return out
+
+
 def _write_incidents(
-    pool, incidents, arts, actors, cves_by_art, key_iocs
+    pool, incidents, arts, actors, cves_by_art, key_iocs,
+    descriptions=None, member_hashes=None,
 ) -> int:
     """Replace the incidents table and re-point articles at their cluster."""
+    descriptions = descriptions or {}
+    member_hashes = member_hashes or {}
     with pool.connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -259,9 +334,10 @@ def _write_incidents(
                     """
                     INSERT INTO incidents (
                         article_count, source_count, first_seen_at,
-                        last_seen_at, title, top_actors_json, top_cves_json,
+                        last_seen_at, title, description, members_hash,
+                        top_actors_json, top_cves_json,
                         key_iocs_json, updated_at)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW())
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
                     RETURNING id
                     """,
                     (
@@ -270,6 +346,8 @@ def _write_incidents(
                         first,
                         last,
                         title,
+                        descriptions.get(root) or None,
+                        member_hashes.get(root),
                         json.dumps(top_actors),
                         json.dumps(top_cves),
                         json.dumps(kio),
