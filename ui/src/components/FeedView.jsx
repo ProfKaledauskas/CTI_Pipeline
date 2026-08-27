@@ -15,7 +15,7 @@ const STAT_PILLS = [
   { key: 'outdated',   label: 'Outdated',   field: 'outdated',   dot: 'outdated' },
 ]
 
-export default function FeedView({ taxonomy, onStatsChange, openArticleId }) {
+export default function FeedView({ taxonomy, onStatsChange, openArticleId, onOpenIncident }) {
   const [articles, setArticles] = useState([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
@@ -104,6 +104,7 @@ export default function FeedView({ taxonomy, onStatsChange, openArticleId }) {
             onCategoriesSaved={onStatsChange}
             onDelete={() => handleDelete(selectedId)}
             onOpenArticle={setSelectedId}
+            onOpenIncident={onOpenIncident}
           />
         </div>
       </div>

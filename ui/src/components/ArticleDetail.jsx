@@ -5,7 +5,7 @@ import { topicLabel } from './topics.js'
 import CategoryEditor from './CategoryEditor.jsx'
 import './ArticleDetail.css'
 
-export default function ArticleDetail({ articleId, taxonomy, onCategoriesSaved, onDelete, onOpenArticle }) {
+export default function ArticleDetail({ articleId, taxonomy, onCategoriesSaved, onDelete, onOpenArticle, onOpenIncident }) {
   const [article, setArticle] = useState(null)
   const [loading, setLoading] = useState(true)
   const [editingCats, setEditingCats] = useState(false)
@@ -182,7 +182,9 @@ export default function ArticleDetail({ articleId, taxonomy, onCategoriesSaved, 
             Threat Indicators <span className="section-count">{iocs.length}</span>
           </h4>
           <div className="ioc-table">
-            {iocs.map((x, i) => <IocRow key={i} x={x} />)}
+            {iocs.map((x, i) => (
+              <IocRow key={i} x={x} currentId={a.id} onOpenArticle={onOpenArticle} />
+            ))}
           </div>
         </section>
       )}
@@ -266,7 +268,11 @@ export default function ArticleDetail({ articleId, taxonomy, onCategoriesSaved, 
           {connLoading ? (
             <div className="related-empty"><span className="spinner" /></div>
           ) : conn?.incident ? (
-            <div className="conn-incident">
+            <button
+              className="conn-incident conn-incident-btn"
+              onClick={() => onOpenIncident && onOpenIncident(conn.incident.id)}
+              title="Open this incident"
+            >
               <span className="conn-incident-icon">🎯</span>
               <span className="conn-incident-title">
                 {conn.incident.title || `Incident #${conn.incident.id}`}
@@ -274,7 +280,7 @@ export default function ArticleDetail({ articleId, taxonomy, onCategoriesSaved, 
               <span className="conn-incident-meta">
                 {conn.incident.article_count} articles · {conn.incident.source_count} sources
               </span>
-            </div>
+            </button>
           ) : (
             <RelatedEmpty text="Not part of any incident cluster yet." />
           )}
@@ -320,30 +326,95 @@ function ConnList({ items, onOpen, showShared }) {
 }
 
 // One indicator row: type, value, provenance badges, and a confidence meter.
-function IocRow({ x }) {
+// When the IOC is corroborated (cited in more than one article), the row is
+// expandable — click it to list the other articles/sources that cite it.
+function IocRow({ x, currentId, onOpenArticle }) {
+  const [open, setOpen] = useState(false)
   const conf = Number.isFinite(x.confidence) ? x.confidence : null
   const feeds = Array.isArray(x.feeds) ? x.feeds : []
   const feedTitle = feeds.map(f => f.feed).join(', ')
   const epssPct = x.epss != null ? Math.round(x.epss * 100) : null
+  const corroborated = x.article_count > 1
 
   return (
-    <div className="ioc-row">
-      <Tag type={iocTagType(x.type)}>{x.type}</Tag>
-      <span className="ioc-value" title={x.value}>{x.value}</span>
-      <span className="ioc-badges">
-        {x.in_kev && <span className="badge badge-kev" title="CISA Known Exploited">KEV</span>}
-        {epssPct != null && <span className="badge badge-epss" title="EPSS exploit probability">EPSS {epssPct}%</span>}
-        {x.cvss_score != null && <span className="badge badge-cvss" title="CVSS score">CVSS {x.cvss_score}</span>}
-        {feeds.length > 0 && <span className="badge badge-feed" title={`Structured feed: ${feedTitle}`}>FEED</span>}
-        {x.article_count > 1 && <span className="badge badge-corr" title={`Cited in ${x.article_count} articles`}>×{x.article_count}</span>}
-        {x.defanged && <span className="badge badge-defang" title="Author defanged this IOC">defanged</span>}
-      </span>
-      {conf != null && (
-        <span className={`conf conf-${confClass(conf)}`} title="Extraction confidence">
-          <span className="conf-bar"><span className="conf-fill" style={{ width: `${conf}%` }} /></span>
-          <span className="conf-num">{conf}</span>
+    <div className={`ioc-row-wrap ${open ? 'open' : ''}`}>
+      <div
+        className={`ioc-row ${corroborated ? 'ioc-row-clickable' : ''}`}
+        onClick={corroborated ? () => setOpen(o => !o) : undefined}
+        title={corroborated ? 'Show other articles citing this indicator' : undefined}
+      >
+        <span
+          className={`row-caret ${open ? 'open' : ''}`}
+          style={{ visibility: corroborated ? 'visible' : 'hidden' }}
+        >▸</span>
+        <Tag type={iocTagType(x.type)}>{x.type}</Tag>
+        <span className="ioc-value" title={x.value}>{x.value}</span>
+        <span className="ioc-badges">
+          {x.in_kev && <span className="badge badge-kev" title="CISA Known Exploited">KEV</span>}
+          {epssPct != null && <span className="badge badge-epss" title="EPSS exploit probability">EPSS {epssPct}%</span>}
+          {x.cvss_score != null && <span className="badge badge-cvss" title="CVSS score">CVSS {x.cvss_score}</span>}
+          {feeds.length > 0 && <span className="badge badge-feed" title={`Structured feed: ${feedTitle}`}>FEED</span>}
+          {corroborated && <span className="badge badge-corr" title={`Cited in ${x.article_count} articles`}>×{x.article_count}</span>}
+          {x.defanged && <span className="badge badge-defang" title="Author defanged this IOC">defanged</span>}
         </span>
+        {conf != null && (
+          <span className={`conf conf-${confClass(conf)}`} title="Extraction confidence">
+            <span className="conf-bar"><span className="conf-fill" style={{ width: `${conf}%` }} /></span>
+            <span className="conf-num">{conf}</span>
+          </span>
+        )}
+      </div>
+      {open && (
+        <IocCitations
+          type={x.type}
+          value={x.value}
+          currentId={currentId}
+          onOpenArticle={onOpenArticle}
+        />
       )}
+    </div>
+  )
+}
+
+// The other articles/sources that cite a given indicator. Reuses the shared
+// /api/indicators/articles drill-down endpoint; the current article is dropped.
+function IocCitations({ type, value, currentId, onOpenArticle }) {
+  const [rows, setRows] = useState(null)
+
+  useEffect(() => {
+    let alive = true
+    const p = new URLSearchParams({ type, value, limit: 25 })
+    fetch(`/api/indicators/articles?${p}`)
+      .then(r => r.ok ? r.json() : [])
+      .then(d => { if (alive) setRows(Array.isArray(d) ? d : []) })
+      .catch(() => { if (alive) setRows([]) })
+    return () => { alive = false }
+  }, [type, value])
+
+  if (rows === null) return <div className="ioc-cite ioc-cite-loading"><span className="spinner" /></div>
+  const others = rows.filter(a => a.id !== currentId)
+  if (others.length === 0) return <div className="ioc-cite ioc-cite-empty">No other article cites this indicator.</div>
+
+  return (
+    <div className="ioc-cite conn-list">
+      {others.map(a => (
+        <button
+          key={a.id}
+          className="conn-item"
+          onClick={() => onOpenArticle && onOpenArticle(a.id)}
+          title="Open this article"
+        >
+          <span className="dot dot-enriched" />
+          <span className="conn-source">{a.source_name || '—'}</span>
+          <span className="conn-title">{a.title || '(no title)'}</span>
+          {a.confidence != null && (
+            <span className={`drill-conf conf-pill-${confClass(a.confidence)}`}>{a.confidence}</span>
+          )}
+          <time className="conn-date">
+            {a.published_at ? new Date(a.published_at).toLocaleDateString('en-GB') : ''}
+          </time>
+        </button>
+      ))}
     </div>
   )
 }

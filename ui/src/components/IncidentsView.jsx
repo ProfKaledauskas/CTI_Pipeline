@@ -10,12 +10,24 @@ const fmt = s => s ? new Date(s).toLocaleDateString('en-GB', { day: 'numeric', m
 // Incidents: clusters of articles about the same event/campaign, formed by
 // shared IOCs + actor/CVE overlap in a time window. Same interaction as the
 // Feed — a grid of boxes; click one to open it full-page.
-export default function IncidentsView({ onOpenArticle }) {
+export default function IncidentsView({ onOpenArticle, openIncidentId }) {
   const [rows, setRows] = useState([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(false)
   const [selected, setSelected] = useState(null)
+
+  // Arriving from an article's "Appears in Incidents" — open that incident
+  // straight to its detail. Fetched by id since it may not be on page 1.
+  useEffect(() => {
+    if (openIncidentId == null) return
+    let alive = true
+    fetch(`/api/incidents/${openIncidentId}`)
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { if (alive && d) setSelected(d) })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [openIncidentId])
 
   const load = useCallback(async (pg = 1) => {
     setLoading(true)

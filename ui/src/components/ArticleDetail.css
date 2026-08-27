@@ -318,6 +318,13 @@
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }
+.conn-incident-btn {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.conn-incident-btn:hover { background: var(--surface2); border-color: var(--accent2); }
 .conn-incident-icon { font-size: 15px; }
 .conn-incident-title { font-size: 14.5px; font-weight: 600; color: var(--text); }
 .conn-incident-meta {
@@ -333,8 +340,42 @@
 .detail-chips { gap: 7px; }
 .section-count { font-size: 13px; }
 
-.ioc-row { padding: 9px 12px; gap: 10px; }
-.ioc-value { font-size: 14px; }
+.ioc-table { gap: 6px; }
+.ioc-row { padding: 12px 14px; gap: 11px; }
+.ioc-value { font-size: 15px; }
+.article-detail .ioc-badges .badge { font-size: 11px; padding: 2px 8px; }
+.ioc-row .row-caret { margin-right: 0; }
+
+/* Expandable indicator → its other citing articles/sources. */
+.ioc-row-wrap {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+.ioc-row-wrap.open { border-color: var(--accent2); }
+/* The inner row keeps the layout; the wrapper now owns the border/background. */
+.ioc-row-wrap .ioc-row {
+  border: none;
+  background: none;
+  border-radius: 0;
+}
+.ioc-row-clickable { cursor: pointer; }
+.ioc-row-clickable:hover { background: var(--surface2); }
+
+.ioc-cite {
+  padding: 8px 12px 12px 34px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.ioc-cite-loading, .ioc-cite-empty {
+  padding: 10px 12px 12px 34px;
+  font-size: 12.5px;
+  color: var(--text3);
+}
 
 .snippet-row { padding: 9px 12px; gap: 12px; }
 .snippet-text { font-size: 14px; line-height: 1.6; }
