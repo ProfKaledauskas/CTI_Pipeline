@@ -163,26 +163,41 @@ into structured intel**. Chosen for those two problems:
 
 ## Running it
 
+The only prerequisite is **Docker** (with the compose plugin). Python 3.12,
+Node 22, Postgres and Chromium all run in containers.
+
 ```bash
-# Full stack (Postgres + web/pipeline)
-cp .env.example .env          # set DB creds, optional API keys
-docker compose up --build     # → http://localhost:8000
+make up      # full stack → http://localhost:8000 (creates .env on first run)
+make dev     # dev mode: backend hot reload on :8000 + Vite HMR on :5173
+make logs    # follow backend logs
+make psql    # Postgres shell
+make down    # stop everything
+make reset-db  # stop and DELETE all data volumes
 ```
+
+Without `make`: `docker compose up --build` (prod-like) or
+`docker compose -f docker-compose.yaml -f docker-compose.dev.yaml up --build` (dev).
+
+The Docker image builds the React UI itself (multi-stage), so no host Node is
+needed. In dev mode `src/` and `ui/` are bind-mounted — edit on the host,
+changes reload automatically. A backend reload restarts the process, which
+stops a running pipeline.
 
 The pipeline is started/stopped from the dashboard's **Pipeline** tab (or
-`POST /api/pipeline/start`). First run: `POST /api/db/init` creates the schema
-(idempotent).
+`POST /api/pipeline/start`); it creates the schema on start. `POST /api/db/init`
+creates it on demand (idempotent).
 
-**Local dev**
+**Native setup (optional, no Docker for the app)** — needs Python **3.12**
+(`.python-version`) and Node **22** (`.nvmrc`); distro defaults are often too
+old. Postgres can still come from `docker compose up -d postgres` (set
+`INTEL_DB_HOST=127.0.0.1` in `.env`).
 
 ```bash
-pip install -r requirements.txt
-uvicorn intel_pipeline.web:app --reload   # backend on :8000
-cd ui && npm install && npm run dev        # Vite dev server, proxies /api
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt && patchright install chromium
+PYTHONPATH=src uvicorn intel_pipeline.web:app --reload   # backend on :8000
+cd ui && nvm use && npm install && npm run dev            # Vite on :5173
 ```
-
-The UI builds to `frontend/dist` (`npm run build`), which the backend serves;
-`frontend/dist` is git-ignored, so **a deploy must build the UI**.
 
 Configuration is entirely environment-driven (`INTEL_*` vars, loaded from
 `.env`); see `src/intel_pipeline/config.py` for the full list and defaults.

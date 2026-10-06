@@ -1,0 +1,33 @@
+# Development overrides — layered on top of docker-compose.yaml:
+#   docker compose -f docker-compose.yaml -f docker-compose.dev.yaml up --build
+# (or just `make dev`)
+#
+# - web: source is bind-mounted and uvicorn reloads on change
+#        (a reload restarts the process, so a running pipeline stops)
+# - ui:  Vite dev server with hot module reload on http://localhost:5173
+services:
+  web:
+    command: >
+      uvicorn intel_pipeline.web:app --host 0.0.0.0 --port 8000
+      --reload --reload-dir /app/src
+    volumes:
+      - ./src:/app/src
+      - ./Resources:/app/Resources
+
+  ui:
+    image: node:22-slim
+    working_dir: /app/ui
+    command: sh -c "npm ci && npm run dev -- --host 0.0.0.0"
+    environment:
+      VITE_API_PROXY: http://web:8000
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./ui:/app/ui
+      # keep container-installed deps separate from any host node_modules
+      - ui_node_modules:/app/ui/node_modules
+    depends_on:
+      - web
+
+volumes:
+  ui_node_modules:

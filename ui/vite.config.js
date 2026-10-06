@@ -10,7 +10,8 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      '/api': 'http://localhost:8000',
+      // Inside docker compose dev the backend is reachable as http://web:8000
+      '/api': process.env.VITE_API_PROXY || 'http://localhost:8000',
     },
   },
 })

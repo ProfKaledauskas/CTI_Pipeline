@@ -1,3 +1,15 @@
+# ---------------------------------------------------------------------------
+# Stage 1: build the React UI (ui/ → frontend/dist) so no host Node is needed.
+FROM node:22-slim AS ui
+
+WORKDIR /app/ui
+COPY ui/package.json ui/package-lock.json ./
+RUN npm ci
+COPY ui/ ./
+RUN npm run build
+
+# ---------------------------------------------------------------------------
+# Stage 2: Python runtime (API + pipeline threads)
 FROM python:3.12-slim AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -26,6 +38,7 @@ RUN patchright install --with-deps chromium
 COPY src/ src/
 COPY Resources/ Resources/
 COPY frontend/ frontend/
+COPY --from=ui /app/frontend/dist frontend/dist
 
 # ---------------------------------------------------------------------------
 # Default: run the web server.

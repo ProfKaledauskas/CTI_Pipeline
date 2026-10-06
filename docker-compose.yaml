@@ -25,6 +25,9 @@ services:
       - .env
     environment:
       INTEL_DB_HOST: postgres
+    volumes:
+      # ATT&CK bundle cache + STIX file exports survive container rebuilds
+      - intel_pipeline_data:/app/data
     depends_on:
       postgres:
         condition: service_healthy
@@ -32,3 +35,4 @@ services:
 
 volumes:
   intel_pipeline_postgres:
+  intel_pipeline_data:
