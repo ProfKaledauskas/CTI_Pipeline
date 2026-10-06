@@ -16,11 +16,14 @@ pipeline, which is a separate path.
 
 Usage:
     OPENROUTER_API_KEY=... \\
-    PYTHONPATH=src venv/bin/python scripts/backfill_ai_labels.py \\
+    PYTHONPATH=src .venv/bin/python scripts/backfill_ai_labels.py \\
         --model google/gemini-2.5-flash-lite --resume
 
     # preview 20 without writing:
     ... scripts/backfill_ai_labels.py --limit 20 --dry-run
+
+    # under Docker (key + DB come from .env / compose):
+    docker compose exec web python scripts/backfill_ai_labels.py --resume
 
 Needs: DB up, OPENROUTER_API_KEY set.
 """

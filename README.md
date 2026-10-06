@@ -272,3 +272,15 @@ Which files own which process (`src/intel_pipeline/` unless noted):
 **Scripts** (`scripts/`) — `benchmark_ai_labels.py` (compare AI models vs the
 keyword labels on a sample, with measured cost) and `backfill_ai_labels.py`
 (resumable re-label of existing articles). Both need `OPENROUTER_API_KEY`.
+Under Docker run them in the web container, e.g.
+`docker compose exec web python scripts/backfill_ai_labels.py --resume`.
+
+**Dev tooling** (repo root)
+- `Dockerfile` — multi-stage: Node 22 builds the UI, Python 3.12 runs API +
+  pipeline (includes Patchright Chromium).
+- `docker-compose.yaml` — Postgres + web, with persistent `postgres` and
+  `data/` volumes.
+- `docker-compose.dev.yaml` — dev overlay: bind-mounted `src/`, `Resources/`,
+  `scripts/` with uvicorn `--reload`, plus a Vite container on :5173.
+- `Makefile` — `up` / `dev` / `down` / `logs` / `psql` / `reset-db`.
+- `.python-version`, `.nvmrc` — Python 3.12 / Node 22 for native setups.

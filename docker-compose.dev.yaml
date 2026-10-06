@@ -13,6 +13,7 @@ services:
     volumes:
       - ./src:/app/src
       - ./Resources:/app/Resources
+      - ./scripts:/app/scripts
 
   ui:
     image: node:22-slim

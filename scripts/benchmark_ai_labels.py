@@ -9,8 +9,11 @@ not accuracy — read the printed examples to judge which model labels better.
 
 Usage:
     OPENROUTER_API_KEY=... \\
-    PYTHONPATH=src venv/bin/python scripts/benchmark_ai_labels.py \\
+    PYTHONPATH=src .venv/bin/python scripts/benchmark_ai_labels.py \\
         --n 100 --models openai/gpt-4o-mini,google/gemini-2.5-flash-lite
+
+    # under Docker (key + DB come from .env / compose):
+    docker compose exec web python scripts/benchmark_ai_labels.py --n 100
 
 Needs: DB up, OPENROUTER_API_KEY set.
 """

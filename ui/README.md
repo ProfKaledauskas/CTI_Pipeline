@@ -1,16 +1,52 @@
-# React + Vite
+# CTI Pipeline — dashboard UI
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React 19 + Vite 8 single-page app for the CTI Pipeline. It talks only to the
+FastAPI backend under `/api`; see the [root README](../README.md) for the
+system as a whole.
 
-Currently, two official plugins are available:
+## Running
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+The easiest path is Docker from the repo root — no local Node needed:
 
-## React Compiler
+```bash
+make dev     # Vite with hot reload on http://localhost:5173, API on :8000
+```
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Edits under `ui/src/` reload in the browser immediately. `node_modules` lives
+in a Docker volume, separate from any host install.
 
-## Expanding the ESLint configuration
+**Native** (needs Node **22**, see `.nvmrc`; the backend must be running on
+:8000):
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+```bash
+nvm use
+npm install
+npm run dev
+```
+
+`/api` requests are proxied to `http://localhost:8000`, or to
+`$VITE_API_PROXY` when set (the dev compose sets it to `http://web:8000`).
+
+## Building
+
+```bash
+npm run build    # → ../frontend/dist, which the backend serves on :8000
+```
+
+The Docker image runs this build itself, so you only need it for a native
+production-style run. `frontend/dist` is git-ignored. If it is missing, the
+backend falls back to the legacy static UI in `frontend/`.
+
+## Layout
+
+- `src/App.jsx` — shell, tab routing, shared filter state
+- `src/components/` — one view per tab (`FeedView`, `DashboardView`,
+  `CvesView`, `FeedsView`, `IncidentsView`, `SourcesView`, `OpsView`,
+  `HelpView`) plus shared pieces (`ArticleCard`, `ArticleDetail`, `FilterBar`,
+  `Tags`, …)
+
+## Lint
+
+```bash
+npm run lint
+```

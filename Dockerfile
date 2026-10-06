@@ -37,11 +37,12 @@ RUN patchright install --with-deps chromium
 # ---------------------------------------------------------------------------
 COPY src/ src/
 COPY Resources/ Resources/
+COPY scripts/ scripts/
 COPY frontend/ frontend/
 COPY --from=ui /app/frontend/dist frontend/dist
 
 # ---------------------------------------------------------------------------
-# Default: run the web server.
-# Override CMD to run the pipeline:
-#   docker compose run --rm app python -m intel_pipeline.main
+# Default: run the web server (the pipeline runs inside it as threads,
+# started from the dashboard). To run the pipeline headless instead:
+#   docker compose run --rm web python -m intel_pipeline.main
 CMD ["uvicorn", "intel_pipeline.web:app", "--host", "0.0.0.0", "--port", "8000"]
