@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback, lazy, Suspense } from 'react'
+import { useState, useCallback, lazy, Suspense } from 'react'
+import { useApi } from './api.js'
 import TopNav from './components/TopNav.jsx'
 import FeedView from './components/FeedView.jsx'
 import CvesView from './components/CvesView.jsx'
@@ -10,11 +11,13 @@ import HelpView from './components/HelpView.jsx'
 import AddSourceModal from './components/AddSourceModal.jsx'
 import './App.css'
 
+const EMPTY_TAXONOMY = { countries: [], sectors: [], groups: [], topics: [] }
+
 const DashboardView = lazy(() => import('./components/DashboardView.jsx'))
 
 export default function App() {
   const [tab, setTab] = useState('dashboard')
-  const [taxonomy, setTaxonomy] = useState({ countries: [], sectors: [], groups: [], topics: [] })
+  const taxonomy = useApi('/api/taxonomy').data ?? EMPTY_TAXONOMY
   const [showAddSource, setShowAddSource] = useState(false)
   const [sourceAdded, setSourceAdded] = useState(0)
   // A view can ask another view to open a specific record on its next mount
@@ -33,13 +36,6 @@ export default function App() {
   // need to push status changes anywhere global — this stays as a stable hook
   // point for the few callers that expect a callback.
   const onStatsChange = useCallback(() => {}, [])
-
-  useEffect(() => {
-    fetch('/api/taxonomy')
-      .then(r => r.ok ? r.json() : null)
-      .then(d => { if (d) setTaxonomy(d) })
-      .catch(() => {})
-  }, [])
 
   return (
     <div className="app-shell">

@@ -2,10 +2,8 @@ import hashlib
 import json
 import logging
 import re
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
-
-from .http import HttpClient
 
 TRACKING_PARAMS = {
     # UTM (Google Analytics campaigns)
@@ -63,37 +61,6 @@ TRACKING_PARAMS = {
     "sc_outcome",
     "cid",
     "icid",
-}
-
-BLOCKED_EXTENSIONS = {
-    ".jpg",
-    ".jpeg",
-    ".png",
-    ".gif",
-    ".webp",
-    ".svg",
-    ".pdf",
-    ".zip",
-    ".gz",
-    ".xml",
-    ".rss",
-    ".atom",
-    ".json",
-    ".txt",
-}
-
-BLOCKED_PATH_MARKERS = {
-    "/tag/",
-    "/tags/",
-    "/category/",
-    "/categories/",
-    "/author/",
-    "/authors/",
-    "/search",
-    "/feed",
-    "/feeds/",
-    "/forums/",
-    "/glossary/",
 }
 
 
@@ -188,24 +155,6 @@ def base_url_from_url(url: str) -> str:
     return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
 
 
-def is_probably_content_url(url: str) -> bool:
-    parsed = urlparse(url)
-    path_lower = parsed.path.lower()
-
-    if parsed.scheme not in {"http", "https"}:
-        return False
-
-    suffix = PurePosixPath(path_lower).suffix
-    if suffix in BLOCKED_EXTENSIONS:
-        return False
-
-    for marker in BLOCKED_PATH_MARKERS:
-        if marker in path_lower:
-            return False
-
-    return True
-
-
 def sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", errors="ignore")).hexdigest()
 
@@ -293,18 +242,3 @@ def json_load_list(value: str | None) -> list[str]:
     if isinstance(parsed, list):
         return [str(item) for item in parsed]
     return []
-
-
-__all__ = [
-    "HttpClient",
-    "configure_logging",
-    "load_nonempty_lines",
-    "normalize_url",
-    "domain_from_url",
-    "base_url_from_url",
-    "is_probably_content_url",
-    "is_periodic_digest",
-    "sha256_text",
-    "json_dump",
-    "json_load_list",
-]

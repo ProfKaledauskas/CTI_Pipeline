@@ -148,11 +148,7 @@ def cluster_incidents(
     # Per-article actors (from categories) and CVEs.
     actors: dict[int, set[str]] = {}
     for aid, r in arts.items():
-        raw = r["categories_json"]
-        try:
-            cats = json.loads(raw) if raw else {}
-        except (json.JSONDecodeError, TypeError):
-            cats = {}
+        cats = r["categories_json"] or {}
         actors[aid] = set(cats.get("groups") or [])
 
     cves_by_art: dict[int, set[str]] = defaultdict(set)

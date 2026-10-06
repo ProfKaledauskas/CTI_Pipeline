@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { sendJson } from '../api.js'
+import ApiError from './ApiError.jsx'
 import './CategoryEditor.css'
 
 export default function CategoryEditor({ article, taxonomy, onSaved, onCancel }) {
@@ -7,6 +9,7 @@ export default function CategoryEditor({ article, taxonomy, onSaved, onCancel })
   const [sectors,   setSectors]   = useState(new Set(cat.sectors   || []))
   const [groups,    setGroups]    = useState(new Set(cat.groups    || []))
   const [saving, setSaving] = useState(false)
+  const [error, setError] = useState(null)
 
   const toggle = (set, setter, val) => {
     setter(prev => {
@@ -18,20 +21,16 @@ export default function CategoryEditor({ article, taxonomy, onSaved, onCancel })
 
   const save = async () => {
     setSaving(true)
+    setError(null)
     try {
-      const r = await fetch(`/api/articles/${article.id}/categories`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          countries: [...countries].sort(),
-          sectors:   [...sectors].sort(),
-          groups:    [...groups].sort(),
-        }),
+      await sendJson('PATCH', `/api/articles/${article.id}/categories`, {
+        countries: [...countries].sort(),
+        sectors:   [...sectors].sort(),
+        groups:    [...groups].sort(),
       })
-      if (!r.ok) throw new Error(`HTTP ${r.status}`)
       onSaved()
     } catch (err) {
-      alert('Failed to save: ' + err.message)
+      setError(err)
     }
     setSaving(false)
   }
@@ -41,6 +40,8 @@ export default function CategoryEditor({ article, taxonomy, onSaved, onCancel })
       <ChipGroup label="Countries" items={taxonomy.countries} selected={countries} onToggle={v => toggle(countries, setCountries, v)} cls="country" />
       <ChipGroup label="Sectors"   items={taxonomy.sectors}   selected={sectors}   onToggle={v => toggle(sectors,   setSectors,   v)} cls="sector"  />
       <ChipGroup label="Groups"    items={taxonomy.groups}    selected={groups}    onToggle={v => toggle(groups,    setGroups,    v)} cls="group"   />
+
+      <ApiError error={error} />
 
       <div className="cat-editor-actions">
         <button className="btn btn-ghost btn-xs" onClick={onCancel}>Cancel</button>

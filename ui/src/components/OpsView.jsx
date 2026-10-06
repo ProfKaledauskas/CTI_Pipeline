@@ -1,45 +1,53 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef } from 'react'
+import { useApi, getJson, sendJson } from '../api.js'
+import ApiError from './ApiError.jsx'
 import './OpsView.css'
+
+const LOG_WORKERS = ['all', 'gather', 'enrich', 'system']
 
 export default function OpsView({ onStatsChange }) {
   const [status, setStatus] = useState({ status: 'idle' })
   const [logs, setLogs] = useState([])
   const [logFilter, setLogFilter] = useState('all')
-  const [sources, setSources] = useState([])
   const [singleSource, setSingleSource] = useState('')
-  const pollRef = useRef(null)
+  const [error, setError] = useState(null)
+  // Bumped on every start so the polling loop below restarts.
+  const [pollRun, setPollRun] = useState(0)
   const logBoxRef = useRef(null)
   const logIndexRef = useRef(0)
 
-  const loadSources = async () => {
-    try {
-      const r = await fetch('/api/sources')
-      if (r.ok) setSources(await r.json())
-    } catch {}
-  }
+  const sourceList = useApi('/api/sources')
+  const sources = sourceList.data ?? []
 
-  useEffect(() => { loadSources(); pollStatus(); return () => clearTimeout(pollRef.current) }, [])
-
-  const pollStatus = useCallback(async () => {
-    try {
-      const [sr, lr] = await Promise.all([
-        fetch('/api/pipeline/status'),
-        fetch(`/api/pipeline/logs?since=${logIndexRef.current}`),
-      ])
-      const s = await sr.json()
-      const ld = await lr.json()
-      setStatus(s)
-      if (ld.logs.length) {
-        logIndexRef.current = ld.total
-        setLogs(prev => [...prev, ...ld.logs])
+  // Poll status + new log lines: every 2s while the pipeline runs, once
+  // otherwise (and back off to 3s while the API is unreachable).
+  useEffect(() => {
+    let timer
+    let cancelled = false
+    const tick = async () => {
+      try {
+        const [s, ld] = await Promise.all([
+          getJson('/api/pipeline/status'),
+          getJson(`/api/pipeline/logs?since=${logIndexRef.current}`),
+        ])
+        if (cancelled) return
+        setStatus(s)
+        if (ld.logs.length) {
+          logIndexRef.current = ld.total
+          setLogs(prev => [...prev, ...ld.logs])
+        }
+        if (s.status === 'running' || s.status === 'stopping') {
+          timer = setTimeout(tick, 2000)
+        } else {
+          onStatsChange()
+        }
+      } catch {
+        if (!cancelled) timer = setTimeout(tick, 3000)
       }
-      if (s.status === 'running' || s.status === 'stopping') {
-        pollRef.current = setTimeout(pollStatus, 2000)
-      } else {
-        onStatsChange()
-      }
-    } catch { pollRef.current = setTimeout(pollStatus, 3000) }
-  }, [onStatsChange])
+    }
+    tick()
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [pollRun, onStatsChange])
 
   useEffect(() => {
     if (logBoxRef.current) {
@@ -49,40 +57,44 @@ export default function OpsView({ onStatsChange }) {
     }
   }, [logs])
 
+  // Run an action; a failure is shown in the banner instead of an alert.
+  const act = async (request) => {
+    setError(null)
+    try {
+      return await request()
+    } catch (err) {
+      setError(err)
+      return null
+    }
+  }
+
   const start = async (runMode = 'all') => {
     const params = new URLSearchParams()
     if (runMode === 'single' && singleSource) {
       params.set('source_id', singleSource)
       params.set('force', 'true')
     }
-    const r = await fetch(`/api/pipeline/start?${params}`, { method: 'POST' })
-    const d = await r.json()
-    if (!r.ok) { alert(d.detail || 'Cannot start.'); return }
+    if (!await act(() => sendJson('POST', `/api/pipeline/start?${params}`))) return
     logIndexRef.current = 0; setLogs([])
-    pollRef.current = setTimeout(pollStatus, 500)
     setStatus({ status: 'running' })
+    setPollRun(n => n + 1)
   }
 
   const stop = async () => {
-    const r = await fetch('/api/pipeline/stop', { method: 'POST' })
-    const d = await r.json()
-    if (!r.ok) { alert(d.detail || 'Cannot stop.'); return }
+    if (!await act(() => sendJson('POST', '/api/pipeline/stop'))) return
     setStatus(s => ({ ...s, status: 'stopping' }))
   }
 
   const purge = async (st) => {
     if (!confirm(`Permanently delete ALL ${st} articles?`)) return
-    const r = await fetch(`/api/articles/purge-discards?status=${st}`, { method: 'POST' })
-    const d = await r.json()
-    if (!r.ok) { alert(d.detail || 'Purge failed.'); return }
+    const d = await act(() => sendJson('POST', `/api/articles/purge-discards?status=${st}`))
+    if (!d) return
     alert(`Purged ${d.deleted.toLocaleString()} ${st} articles.`)
     onStatsChange()
   }
 
   const dbInit = async () => {
-    const r = await fetch('/api/db/init', { method: 'POST' })
-    const d = await r.json()
-    alert(r.ok ? 'Database initialized.' : (d.detail || 'Failed.'))
+    if (await act(() => sendJson('POST', '/api/db/init'))) alert('Database initialized.')
   }
 
   const running = status.status === 'running' || status.status === 'stopping'
@@ -109,6 +121,11 @@ export default function OpsView({ onStatsChange }) {
         </div>
         <span className={`pipeline-badge badge-${status.status}`}>{status.status}</span>
       </div>
+
+      <ApiError error={error || sourceList.error} onRetry={error ? undefined : sourceList.reload} />
+      {status.status === 'error' && status.error && (
+        <ApiError error={new Error(`Pipeline stopped with an error: ${status.error}`)} />
+      )}
 
       <div className="ops-shell">
       <div className="ops-left">
@@ -180,7 +197,7 @@ export default function OpsView({ onStatsChange }) {
         <div className="ops-log-header">
           <span className="ops-log-title">Live Log</span>
           <div className="log-filter-tabs">
-            {['all', 'gather', 'enrich', 'categorize', 'system'].map(w => (
+            {LOG_WORKERS.map(w => (
               <button key={w} className={`log-tab ${logFilter === w ? 'active' : ''}`} onClick={() => setLogFilter(w)}>{w}</button>
             ))}
           </div>

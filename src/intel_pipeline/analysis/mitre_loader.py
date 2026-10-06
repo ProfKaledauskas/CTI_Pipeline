@@ -1,6 +1,6 @@
 """
 Load MITRE ATT&CK group data and build an alias dict compatible
-with categories.py.
+with taxonomy.py.
 
 The STIX bundle is downloaded once to MITRE_BUNDLE_PATH and refreshed when it
 exceeds MITRE_BUNDLE_MAX_AGE_DAYS days old.
@@ -93,7 +93,7 @@ def _load_mitre_groups(bundle_path: Path) -> dict[str, list[str]]:
 
 
 # ---------------------------------------------------------------------------
-# Public singleton — called once at module import from categories.py
+# Public singleton — called once at module import from taxonomy.py
 # ---------------------------------------------------------------------------
 
 
@@ -104,7 +104,7 @@ def build_apt_groups(
     Download (if needed) and parse the ATT&CK bundle.
 
     Falls back to an empty dict on any error so the pipeline can still start
-    without network access; the hardcoded fallback in categories.py takes over.
+    without network access; the hardcoded fallback in taxonomy.py takes over.
     """
     try:
         ensure_bundle(bundle_url, bundle_path, max_age_days)

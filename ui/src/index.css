@@ -127,6 +127,7 @@ select { color-scheme: dark; }
 .dot-enriched   { background: var(--green); box-shadow: 0 0 4px var(--green); }
 .dot-discovered { background: var(--yellow); }
 .dot-error      { background: var(--red); }
+.dot-pending    { background: #818cf8; }
 .dot-filtered   { background: #64748b; }
 .dot-outdated   { background: #92400e; }
 
@@ -176,3 +177,9 @@ select { color-scheme: dark; }
 .msg-ok   { color: var(--green); }
 .msg-warn { color: var(--yellow); }
 .msg-error { color: var(--red); }
+.api-error {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin: 8px 0; padding: 8px 12px; font-size: 12px;
+  color: var(--red); background: #1f0a0a;
+  border: 1px solid #7f1d1d; border-radius: var(--radius-sm);
+}

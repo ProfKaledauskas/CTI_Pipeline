@@ -50,7 +50,7 @@ def init_db(conn: psycopg.Connection) -> None:
         source_lastmod_at TIMESTAMPTZ,
         article_text TEXT,
         content_hash TEXT,
-        indicators_json TEXT,
+        indicators_json JSONB,
         discovered_via_json TEXT NOT NULL DEFAULT '[]',
         discovery_sources_json TEXT NOT NULL DEFAULT '[]',
         status TEXT NOT NULL DEFAULT 'discovered'
@@ -71,11 +71,9 @@ def init_db(conn: psycopg.Connection) -> None:
     CREATE INDEX IF NOT EXISTS idx_articles_published_at
         ON articles(published_at);
 
-    ALTER TABLE sources
-    ADD COLUMN IF NOT EXISTS last_sitemap_discovery_at TIMESTAMPTZ;
-
-    ALTER TABLE sources
-    ADD COLUMN IF NOT EXISTS last_sitemap_discovery_error TEXT;
+    -- Sitemap discovery was removed; drop its bookkeeping columns.
+    ALTER TABLE sources DROP COLUMN IF EXISTS last_sitemap_discovery_at;
+    ALTER TABLE sources DROP COLUMN IF EXISTS last_sitemap_discovery_error;
 
     ALTER TABLE articles
     ADD COLUMN IF NOT EXISTS canonical_id BIGINT
@@ -85,7 +83,7 @@ def init_db(conn: psycopg.Connection) -> None:
     -- cyber / political / terrorism / military). Also the relevance boundary:
     -- an article with no topic is filtered as "no intel relevance".
     ALTER TABLE articles
-    ADD COLUMN IF NOT EXISTS topics_json TEXT;
+    ADD COLUMN IF NOT EXISTS topics_json JSONB;
 
     CREATE INDEX IF NOT EXISTS idx_articles_status_published_at
         ON articles(status, published_at DESC);
@@ -111,7 +109,7 @@ def init_db(conn: psycopg.Connection) -> None:
     ADD COLUMN IF NOT EXISTS label_attempts INTEGER NOT NULL DEFAULT 0;
 
     ALTER TABLE articles
-    ADD COLUMN IF NOT EXISTS categories_json TEXT;
+    ADD COLUMN IF NOT EXISTS categories_json JSONB;
 
     ALTER TABLE articles
     ADD COLUMN IF NOT EXISTS categories_reviewed BOOLEAN
@@ -237,6 +235,45 @@ def init_db(conn: psycopg.Connection) -> None:
     -- periodic recompute only re-summarizes clusters whose members changed.
     ALTER TABLE incidents ADD COLUMN IF NOT EXISTS description TEXT;
     ALTER TABLE incidents ADD COLUMN IF NOT EXISTS members_hash TEXT;
+
+    -- The label/indicator blobs used to be TEXT holding JSON, cast to jsonb
+    -- on every read. Convert older databases in place (a JSON 'null' becomes
+    -- SQL NULL); a no-op once the columns are JSONB.
+    DO $$
+    DECLARE col TEXT;
+    BEGIN
+        FOREACH col IN ARRAY
+            ARRAY['indicators_json', 'topics_json', 'categories_json']
+        LOOP
+            IF (SELECT data_type FROM information_schema.columns
+                WHERE table_name = 'articles' AND column_name = col
+                  AND table_schema = current_schema()) = 'text' THEN
+                EXECUTE format(
+                    'ALTER TABLE articles ALTER COLUMN %I TYPE JSONB '
+                    'USING NULLIF(%I, ''null'')::jsonb', col, col);
+            END IF;
+        END LOOP;
+    END$$;
+
+    -- Label filters (country/sector/group/topic) use jsonb containment
+    -- (@>), served by these GIN indexes; "similar articles" matches any of
+    -- several actors (?|) on the groups array.
+    CREATE INDEX IF NOT EXISTS idx_articles_categories
+        ON articles USING GIN (categories_json jsonb_path_ops);
+    CREATE INDEX IF NOT EXISTS idx_articles_topics
+        ON articles USING GIN (topics_json jsonb_path_ops);
+    CREATE INDEX IF NOT EXISTS idx_articles_category_groups
+        ON articles USING GIN ((categories_json -> 'groups'));
+
+    -- Trigram indexes so the feed's substring search (ILIKE '%q%') does not
+    -- scan every article body.
+    CREATE EXTENSION IF NOT EXISTS pg_trgm;
+    CREATE INDEX IF NOT EXISTS idx_articles_title_trgm
+        ON articles USING GIN (title gin_trgm_ops);
+    CREATE INDEX IF NOT EXISTS idx_articles_summary_trgm
+        ON articles USING GIN (summary gin_trgm_ops);
+    CREATE INDEX IF NOT EXISTS idx_articles_text_trgm
+        ON articles USING GIN (article_text gin_trgm_ops);
     """
 
     with conn.cursor() as cur:
@@ -441,9 +478,7 @@ def upsert_cve_enrichment(
     return len(records)
 
 
-def get_cves_needing_cvss(
-    conn: psycopg.Connection, limit: int
-) -> list[str]:
+def get_cves_needing_cvss(conn: psycopg.Connection, limit: int) -> list[str]:
     """CVEs we already track that still lack a CVSS score — the NVD trickle
     queue, highest-risk first (KEV, then EPSS)."""
     with conn.cursor() as cur:
@@ -567,14 +602,17 @@ def get_source_by_id(conn: psycopg.Connection, source_id: int) -> dict | None:
 
 def set_source_priority(
     conn: psycopg.Connection, source_id: int, priority: int
-) -> None:
+) -> bool:
+    """False if the source does not exist."""
     with conn.cursor() as cur:
         cur.execute(
             "UPDATE sources SET priority = %s, updated_at = NOW()"
             " WHERE id = %s",
             (priority, source_id),
         )
+        updated = cur.rowcount > 0
     conn.commit()
+    return updated
 
 
 def upsert_source(
@@ -600,85 +638,6 @@ def upsert_source(
         row = cur.fetchone()
     conn.commit()
     return row
-
-
-def list_sources(conn: psycopg.Connection) -> list[dict]:
-    with conn.cursor() as cur:
-        cur.execute("SELECT * FROM sources ORDER BY domain")
-        rows = cur.fetchall()
-    return rows
-
-
-def list_sources_due_for_sitemap_discovery(
-    conn: psycopg.Connection,
-    interval_seconds: int,
-    source_id: int | None = None,
-) -> list[dict]:
-    conditions: list[str] = []
-    params: list = []
-
-    if interval_seconds > 0:
-        cutoff = datetime.now(timezone.utc) - timedelta(
-            seconds=interval_seconds
-        )
-        conditions.append(
-            "(last_sitemap_discovery_at IS NULL"
-            " OR last_sitemap_discovery_at <= %s)"
-        )
-        params.append(cutoff)
-
-    if source_id is not None:
-        conditions.append("id = %s")
-        params.append(source_id)
-
-    where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
-    order = (
-        "ORDER BY last_sitemap_discovery_at NULLS FIRST, domain"
-        if interval_seconds > 0
-        else "ORDER BY domain"
-    )
-    query = f"SELECT * FROM sources {where} {order}"
-
-    with conn.cursor() as cur:
-        cur.execute(query, params)
-        rows = cur.fetchall()
-
-    return rows
-
-
-def mark_source_sitemap_discovery_success(
-    conn: psycopg.Connection,
-    source_id: int,
-) -> None:
-    query = """
-    UPDATE sources
-    SET last_sitemap_discovery_at = NOW(),
-        last_sitemap_discovery_error = NULL,
-        updated_at = NOW()
-    WHERE id = %s
-    """
-
-    with conn.cursor() as cur:
-        cur.execute(query, (source_id,))
-    conn.commit()
-
-
-def mark_source_sitemap_discovery_error(
-    conn: psycopg.Connection,
-    source_id: int,
-    error: str,
-) -> None:
-    query = """
-    UPDATE sources
-    SET last_sitemap_discovery_at = NOW(),
-        last_sitemap_discovery_error = %s,
-        updated_at = NOW()
-    WHERE id = %s
-    """
-
-    with conn.cursor() as cur:
-        cur.execute(query, (error[:2000], source_id))
-    conn.commit()
 
 
 def list_endpoints_due(
@@ -762,21 +721,6 @@ def upsert_endpoint(
         row = cur.fetchone()
     conn.commit()
     return row
-
-
-def list_endpoints(conn: psycopg.Connection, endpoint_type: str) -> list[dict]:
-    query = """
-    SELECT *
-    FROM discovery_endpoints
-    WHERE endpoint_type = %s
-    ORDER BY id
-    """
-
-    with conn.cursor() as cur:
-        cur.execute(query, (endpoint_type,))
-        rows = cur.fetchall()
-
-    return rows
 
 
 def mark_endpoint_success(conn: psycopg.Connection, endpoint_id: int) -> None:
@@ -907,13 +851,6 @@ def upsert_article(
     return row["id"]
 
 
-def get_article_by_url(conn: psycopg.Connection, url: str) -> dict | None:
-    with conn.cursor() as cur:
-        cur.execute("SELECT * FROM articles WHERE url = %s", (url,))
-        row = cur.fetchone()
-    return row
-
-
 def get_articles_by_urls_batch(
     conn: psycopg.Connection, urls: list[str]
 ) -> dict[str, dict]:
@@ -949,7 +886,6 @@ def get_pending_articles(
     reclaims genuinely stuck work.
     """
     source_clause = "AND a.source_id = %s" if source_id is not None else ""
-    limit_clause = "LIMIT %s" if limit > 0 else "LIMIT 50"
     query = f"""
     WITH picked AS (
         SELECT a.id
@@ -963,7 +899,7 @@ def get_pending_articles(
         ORDER BY COALESCE(s.priority, 5) ASC,
                  COALESCE(a.published_at, a.first_seen_at) DESC NULLS LAST,
                  a.id DESC
-        {limit_clause}
+        LIMIT %s
         FOR UPDATE OF a SKIP LOCKED
     )
     UPDATE articles a
@@ -976,8 +912,7 @@ def get_pending_articles(
     params: list = [claim_lease_seconds]
     if source_id is not None:
         params.append(source_id)
-    if limit > 0:
-        params.append(limit)
+    params.append(limit)
 
     with conn.cursor() as cur:
         cur.execute(query, params)
@@ -985,6 +920,24 @@ def get_pending_articles(
     conn.commit()  # persist the claim so other workers see it immediately
 
     return rows
+
+
+def release_enrich_claims(
+    conn: psycopg.Connection, article_ids: list[int]
+) -> None:
+    """Hand claimed-but-unstarted articles back to the queue (clear the lease
+    on rows still ``discovered``) so another worker can pick them up now."""
+    if not article_ids:
+        return
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE articles SET enrich_claimed_at = NULL
+            WHERE id = ANY(%s) AND status = 'discovered'
+            """,
+            (article_ids,),
+        )
+    conn.commit()
 
 
 def mark_article_enriched(
@@ -1003,9 +956,8 @@ def mark_article_enriched(
     categories_json: str | None = None,
     ai_summary: str | None = None,
 ) -> None:
-    # When categories are supplied (AI path labels topics+sectors+countries in
-    # one shot), write them here and mark reviewed so the regex categorize
-    # stage skips the article. Otherwise leave them for that stage.
+    # The AI labels topics + sectors + countries + actors in one shot; they
+    # are written here and the article is marked reviewed.
     b0, b1, b2, b3 = simhash_bands or (None, None, None, None)
     query = """
     UPDATE articles
@@ -1320,20 +1272,23 @@ def mark_article_outdated(
 
 
 def get_counts(conn: psycopg.Connection) -> dict:
+    """Article counts per status, plus how many carry labels."""
     query = """
     SELECT
-        COUNT(*) AS total_articles,
-        COUNT(*) FILTER (WHERE status = 'enriched') AS enriched_articles,
-        COUNT(*) FILTER (WHERE status = 'error') AS error_articles,
-        COUNT(*) FILTER (WHERE status = 'discovered') AS discovered_articles,
-        COUNT(*) FILTER (WHERE status = 'filtered') AS filtered_articles
+        COUNT(*) AS total,
+        COUNT(*) FILTER (WHERE status = 'enriched')   AS enriched,
+        COUNT(*) FILTER (WHERE status = 'discovered') AS discovered,
+        COUNT(*) FILTER (WHERE status = 'pending')    AS pending,
+        COUNT(*) FILTER (WHERE status = 'error')      AS error,
+        COUNT(*) FILTER (WHERE status = 'filtered')   AS filtered,
+        COUNT(*) FILTER (WHERE status = 'outdated')   AS outdated,
+        COUNT(*) FILTER (WHERE categories_json IS NOT NULL) AS labeled
     FROM articles
     """
 
     with conn.cursor() as cur:
         cur.execute(query)
-        row = cur.fetchone()
-    return dict(row) if row else {}
+        return cur.fetchone()
 
 
 def purge_discards(
@@ -1347,38 +1302,6 @@ def purge_discards(
         deleted = cur.rowcount
     conn.commit()
     return {"deleted": deleted}
-
-
-def get_uncategorized_articles(
-    conn: psycopg.Connection,
-    limit: int,
-    source_id: int | None = None,
-) -> list[dict]:
-    source_clause = "AND a.source_id = %s" if source_id is not None else ""
-    limit_clause = "LIMIT %s" if limit > 0 else "LIMIT 50"
-    query = f"""
-    SELECT a.id, a.title, a.summary, a.article_text, a.canonical_id
-    FROM articles a
-    LEFT JOIN sources s ON s.id = a.source_id
-    WHERE a.status = 'enriched'
-      AND a.categories_reviewed = FALSE
-      AND (a.categories_json IS NULL OR a.categories_json = 'null')
-      {source_clause}
-    ORDER BY COALESCE(s.priority, 5) ASC,
-             COALESCE(a.published_at, a.first_seen_at) DESC NULLS LAST
-    {limit_clause}
-    FOR UPDATE OF a SKIP LOCKED
-    """
-    params: list = []
-    if source_id is not None:
-        params.append(source_id)
-    if limit > 0:
-        params.append(limit)
-
-    with conn.cursor() as cur:
-        cur.execute(query, params)
-        rows = cur.fetchall()
-    return rows
 
 
 def get_cited_domains(
@@ -1406,7 +1329,7 @@ def get_cited_domains(
     WHERE lnk->>'domain' IS NOT NULL
       AND lnk->>'domain' NOT IN (SELECT domain FROM sources)
     GROUP BY lnk->>'domain'
-    ORDER BY citation_count DESC
+    ORDER BY citation_count DESC, domain
     LIMIT %s
     """
     with conn.cursor() as cur:
@@ -1415,22 +1338,23 @@ def get_cited_domains(
     return [dict(r) for r in rows]
 
 
-def mark_article_categorized(
-    conn: psycopg.Connection,
-    *,
-    article_id: int,
-    categories_json: str,
-    reviewed: bool = False,
-) -> None:
-    query = """
-    UPDATE articles
-    SET categories_json = %s,
-        categories_reviewed = %s
-    WHERE id = %s
-    """
+def set_article_categories(
+    conn: psycopg.Connection, *, article_id: int, categories_json: str
+) -> bool:
+    """Overwrite an article's categories with an analyst's manual edit and
+    mark them reviewed. False if the article does not exist."""
     with conn.cursor() as cur:
-        cur.execute(query, (categories_json, reviewed, article_id))
+        cur.execute(
+            """
+            UPDATE articles
+            SET categories_json = %s, categories_reviewed = TRUE
+            WHERE id = %s
+            """,
+            (categories_json, article_id),
+        )
+        updated = cur.rowcount > 0
     conn.commit()
+    return updated
 
 
 # ---------------------------------------------------------------------------
@@ -1560,7 +1484,8 @@ def list_feed_indicators(
         cur.execute(
             f"""
             SELECT i.ioc_type AS type, i.value, fi.feed_name, fi.malware,
-                   fi.threat_type, fi.confidence, fi.reference, fi.tags_json,
+                   fi.threat_type, fi.confidence, fi.reference,
+                   COALESCE(fi.tags_json::jsonb, '[]'::jsonb) AS tags,
                    fi.last_seen_at,
                    (SELECT COUNT(*) FROM article_indicators ai
                       WHERE ai.indicator_id = i.id)          AS article_count
@@ -1657,6 +1582,13 @@ def get_indicator_articles(
 # ---------------------------------------------------------------------------
 
 
+# Incident summary lists are TEXT-encoded JSON arrays; decode them in SQL.
+_INCIDENT_LISTS = """
+                   COALESCE(top_actors_json::jsonb, '[]'::jsonb) AS top_actors,
+                   COALESCE(top_cves_json::jsonb, '[]'::jsonb) AS top_cves,
+                   COALESCE(key_iocs_json::jsonb, '[]'::jsonb) AS key_iocs"""
+
+
 def list_incidents(
     conn: psycopg.Connection, limit: int = 50, offset: int = 0
 ) -> dict:
@@ -1665,10 +1597,9 @@ def list_incidents(
         cur.execute("SELECT COUNT(*) AS total FROM incidents")
         total = cur.fetchone()["total"]
         cur.execute(
-            """
+            f"""
             SELECT id, article_count, source_count, first_seen_at,
-                   last_seen_at, title, description, top_actors_json,
-                   top_cves_json, key_iocs_json
+                   last_seen_at, title, description, {_INCIDENT_LISTS}
             FROM incidents
             ORDER BY article_count DESC, last_seen_at DESC NULLS LAST
             LIMIT %s OFFSET %s
@@ -1682,10 +1613,10 @@ def list_incidents(
 def get_incident(conn: psycopg.Connection, incident_id: int) -> dict | None:
     with conn.cursor() as cur:
         cur.execute(
-            """
+            f"""
             SELECT id, article_count, source_count, first_seen_at,
-                   last_seen_at, title, description, top_actors_json,
-                   top_cves_json, key_iocs_json, updated_at
+                   last_seen_at, updated_at, title, description,
+                   {_INCIDENT_LISTS}
             FROM incidents WHERE id = %s
             """,
             (incident_id,),

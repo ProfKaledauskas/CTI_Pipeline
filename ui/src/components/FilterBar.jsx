@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
+import { useApi } from '../api.js'
 import { topicLabel } from './topics.js'
 import './FilterBar.css'
 
@@ -6,6 +7,7 @@ const STATUS_OPTS = [
   { value: '',           label: 'All statuses' },
   { value: 'enriched',   label: 'Enriched' },
   { value: 'discovered', label: 'Discovered' },
+  { value: 'pending',    label: 'Pending AI label' },
   { value: 'error',      label: 'Error' },
   { value: 'filtered',   label: 'Filtered' },
   { value: 'outdated',   label: 'Outdated' },
@@ -21,16 +23,9 @@ const EMPTY = { status: '', source: '', sort: '', dateFrom: '', dateTo: '', topi
 
 export default function FilterBar({ filters, setFilters, taxonomy, variant }) {
   const rail = variant === 'rail'
-  const [sources, setSources] = useState([])
+  const sources = useApi('/api/sources').data ?? []
   // In the rail the fields are always shown; the top-bar variant toggles.
   const [open, setOpen] = useState(rail)
-
-  useEffect(() => {
-    fetch('/api/sources')
-      .then(r => r.ok ? r.json() : [])
-      .then(d => setSources(d))
-      .catch(() => {})
-  }, [])
 
   const set = (key, val) => setFilters(f => ({ ...f, [key]: val }))
   const activeCount = Object.values(filters).filter(Boolean).length

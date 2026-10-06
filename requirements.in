@@ -1,0 +1,19 @@
+# Direct dependencies. requirements.txt is the fully pinned lock generated
+# from this file — edit here, then regenerate it:
+#   pip install pip-tools && pip-compile requirements.in
+curl_cffi          # HTTP client with Chrome TLS impersonation
+fastapi            # REST API
+feedparser         # RSS/Atom parsing
+iocsearcher        # IOC extraction
+lxml               # HTML parsing (links, extraction)
+mitreattack-python # ATT&CK group names + aliases
+patchright         # headless-Chromium fallback for blocked pages
+protego            # robots.txt
+psycopg[binary]    # PostgreSQL driver
+psycopg-pool
+pycti              # deterministic OpenCTI ids for STIX export
+pydantic
+python-dotenv      # .env loading for native runs
+stix2              # STIX 2.1 bundles
+trafilatura        # article text + publish date extraction
+uvicorn[standard]  # ASGI server (incl. --reload file watching)

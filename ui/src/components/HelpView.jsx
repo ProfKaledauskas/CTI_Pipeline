@@ -9,7 +9,7 @@ function Section({ title, children }) {
   )
 }
 
-function ColorRow({ dot, label, color, desc }) {
+function ColorRow({ label, color, desc }) {
   return (
     <div className="help-color-row">
       <span className="help-dot" style={{ background: color }} />
@@ -49,7 +49,7 @@ export default function HelpView() {
             <TagRow cls="tag-cyber" label="AI" desc="Reads the whole article and makes the context judgments: topics (the relevance gate), the sector attacked/targeted, the countries central to the event, the threat actors discussed, and a confidence score for each. One model call per article." />
             <TagRow cls="tag-ip" label="Regex" desc="Extracts the exact indicators — CVEs, IPs, domains, URLs, hashes, emails, TTPs. The AI never sees or edits these, so indicator values stay deterministic and trustworthy for STIX export." />
           </div>
-          <p className="help-p help-note">Actors named by the AI are canonicalized to MITRE names (e.g. "Midnight Blizzard" → APT29) so intrusion-set ids stay stable. Keyword/MITRE matching remains only as a fallback when AI labeling is disabled.</p>
+          <p className="help-p help-note">Actors named by the AI are canonicalized to MITRE names (e.g. "Midnight Blizzard" → APT29) so intrusion-set ids stay stable. The AI is the only labeler — the pipeline needs an <code>OPENROUTER_API_KEY</code> to enrich articles.</p>
         </Section>
 
         <Section title="Navigating the Platform">
@@ -61,9 +61,10 @@ export default function HelpView() {
           <p className="help-p">Each article carries a status dot indicating where it is in the pipeline.</p>
           <div className="help-color-list">
             <ColorRow color="var(--green)"  label="Enriched"   desc="Article fetched, text extracted, indicators identified. Ready for analysis." />
-            <ColorRow color="var(--yellow)" label="Discovered" desc="URL found in a feed or sitemap but not yet fetched or enriched." />
+            <ColorRow color="var(--yellow)" label="Discovered" desc="URL found in a feed but not yet fetched or enriched." />
+            <ColorRow color="#818cf8"        label="Pending"    desc="Fetched and extracted, but the AI labeling call failed. Retried automatically by the periodic re-label pass." />
             <ColorRow color="var(--red)"    label="Error"      desc="Enrichment failed (fetch error, extraction failure, etc). Will not be retried automatically." />
-            <ColorRow color="var(--text3)"  label="Filtered"   desc="Rejected by path rules, robots.txt, or the topic relevance gate (matched no intelligence topic)." />
+            <ColorRow color="var(--text3)"  label="Filtered"   desc="Rejected by path rules or robots.txt, or judged by the AI to match no intelligence topic." />
             <ColorRow color="#92400e"        label="Outdated"   desc="Published before the pipeline minimum date (2025-01-01). Kept for deduplication but not shown by default." />
           </div>
         </Section>
@@ -143,7 +144,7 @@ export default function HelpView() {
           <div className="help-pipeline-grid">
             <div className="help-pipeline-card">
               <div className="help-pipeline-card-title">Full Run</div>
-              <p>Fetches all due feeds, enriches discovered articles, runs categorization. Loops until stopped. Use for scheduled or manual full ingestion.</p>
+              <p>Fetches all due feeds, enriches and AI-labels discovered articles, and runs the periodic jobs. Loops until stopped. Use for scheduled or manual full ingestion.</p>
             </div>
             <div className="help-pipeline-card">
               <div className="help-pipeline-card-title">Single Source</div>
@@ -154,7 +155,7 @@ export default function HelpView() {
           <ol className="help-ol">
             <li><strong>Gather</strong> — polls feeds, upserts new article URLs into the DB as <em>discovered</em>.</li>
             <li><strong>Enrich</strong> — fetches each discovered article, extracts text/title/date, regex-extracts IOCs, and runs the AI labeler for topics, sectors, countries, actors and confidence (dropping anything the AI finds not intel-relevant as <em>filtered</em>).</li>
-            <li><strong>Relabel</strong> — articles whose AI call failed are parked as <em>pending</em> and drained by a periodic re-label pass; no article is re-fetched to retry labeling.</li>
+            <li><strong>Periodic jobs</strong> — structured IOC feeds, CVE enrichment (EPSS/CVSS), incident clustering, and the re-label pass that retries articles parked as <em>pending</em> after a failed AI call (no article is re-fetched to retry labeling).</li>
           </ol>
         </Section>
 
@@ -174,7 +175,7 @@ export default function HelpView() {
         </Section>
 
         <Section title="MITRE ATT&amp;CK Integration">
-          <p className="help-p">The pipeline downloads the MITRE ATT&CK STIX bundle on startup (cached locally for <code>MITRE_BUNDLE_MAX_AGE_DAYS</code>) and extracts intrusion-set names and all known aliases. This alias index <strong>canonicalizes the actor names the AI returns</strong> (e.g. "Cozy Bear" → APT29) so STIX intrusion-set ids stay stable. The same index also powers the keyword fallback when AI labeling is turned off.</p>
+          <p className="help-p">The pipeline downloads the MITRE ATT&CK STIX bundle on startup (cached locally for <code>MITRE_BUNDLE_MAX_AGE_DAYS</code>) and extracts intrusion-set names and all known aliases. This alias index <strong>canonicalizes the actor names the AI returns</strong> (e.g. "Cozy Bear" → APT29) so STIX intrusion-set ids stay stable, and helps locate the evidence snippet for each actor.</p>
         </Section>
       </div>
     </div>

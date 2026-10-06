@@ -1,12 +1,14 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState } from 'react'
 import {
   AreaChart, Area,
   BarChart, Bar,
   RadarChart, Radar, PolarGrid, PolarAngleAxis,
   Treemap,
-  XAxis, YAxis, CartesianGrid, Tooltip, Legend,
+  XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, Cell,
 } from 'recharts'
+import { useApi } from '../api.js'
+import ApiError from './ApiError.jsx'
 import './DashboardView.css'
 
 const C = {
@@ -61,21 +63,6 @@ function TreemapTip({ active, payload }) {
   )
 }
 
-function SourceTip({ active, payload, label }) {
-  if (!active || !payload?.length) return null
-  return (
-    <div className="dash-tooltip">
-      <div className="dash-tt-label">{label}</div>
-      {payload.map(p => (
-        <div key={p.dataKey} className="dash-tt-row">
-          <span style={{ color: p.fill }}>●</span>
-          {p.name}: {p.value.toLocaleString()}
-        </div>
-      ))}
-    </div>
-  )
-}
-
 function CardTitle({ children }) {
   return <div className="chart-title">{children}</div>
 }
@@ -96,7 +83,7 @@ function VolumeTip({ active, payload, label }) {
 }
 
 // Treemap content renderer
-function TreemapContent({ x, y, width, height, name, value, depth, index }) {
+function TreemapContent({ x, y, width, height, name, value, index }) {
   if (width < 30 || height < 20) return null
   return (
     <g>
@@ -124,31 +111,30 @@ function TreemapContent({ x, y, width, height, name, value, depth, index }) {
 }
 
 export default function DashboardView() {
-  const [data, setData]       = useState(null)
-  const [stats, setStats]     = useState(null)
-  const [initialLoad, setInitialLoad] = useState(true)
-  const [refreshing, setRefreshing]   = useState(false)
-  const [activeGroup, setActiveGroup] = useState(null)
+  const dashboard = useApi('/api/dashboard')
+  const statsApi = useApi('/api/stats')
+  const data = dashboard.data
+  const stats = statsApi.data
+  const refreshing = dashboard.loading || statsApi.loading
+  const refresh = () => { dashboard.reload(); statsApi.reload() }
 
-  const load = useCallback(async (isRefresh = false) => {
-    if (isRefresh) setRefreshing(true)
-    try {
-      const [dr, sr] = await Promise.all([fetch('/api/dashboard'), fetch('/api/stats')])
-      if (dr.ok) {
-        const d = await dr.json()
-        setData(d)
-        if (d.apt_timeline?.length) setActiveGroup(d.apt_timeline[0].group)
-      }
-      if (sr.ok) setStats(await sr.json())
-    } catch {}
-    setInitialLoad(false)
-    setRefreshing(false)
-  }, [])
+  // The actor shown in the timeline: the reader's pick while it is still in
+  // the data, otherwise the most-cited one.
+  const [pickedGroup, setPickedGroup] = useState(null)
+  const timeline = data?.apt_timeline ?? []
+  const activeGroup = timeline.some(e => e.group === pickedGroup)
+    ? pickedGroup
+    : timeline[0]?.group ?? null
 
-  useEffect(() => { load(false) }, [load])
-
-  if (initialLoad) return <div className="dash-loading"><span className="spinner" /></div>
-  if (!data)       return <div className="dash-loading">Failed to load dashboard.</div>
+  if (!data) {
+    return (
+      <div className="dash-loading">
+        {dashboard.error
+          ? <ApiError error={dashboard.error} onRetry={refresh} />
+          : <span className="spinner" />}
+      </div>
+    )
+  }
 
   // --- Volume chart data ---
   const volumeData = (data.volume || []).map(d => ({
@@ -163,7 +149,7 @@ export default function DashboardView() {
   }))
 
   // --- APT timeline for selected group ---
-  const aptEntry = data.apt_timeline?.find(e => e.group === activeGroup)
+  const aptEntry = timeline.find(e => e.group === activeGroup)
   const aptData = aptEntry
     ? Object.entries(aptEntry.days)
         .sort(([a], [b]) => a.localeCompare(b))
@@ -179,7 +165,7 @@ export default function DashboardView() {
   }))
 
   // --- Treemap sectors ---
-  const treemapData = (data.top_sectors || []).map((s, i) => ({
+  const treemapData = (data.top_sectors || []).map(s => ({
     name: s.name,
     size: s.count,
   }))
@@ -188,10 +174,12 @@ export default function DashboardView() {
     <div className="dash-shell">
       <div className="dash-toolbar">
         <span className="dash-title">Intelligence Dashboard</span>
-        <button className="btn btn-ghost" onClick={() => load(true)} disabled={refreshing}>
+        <button className="btn btn-ghost" onClick={refresh} disabled={refreshing}>
           {refreshing ? <span className="spinner" style={{ width: 12, height: 12 }} /> : '↻'} Refresh
         </button>
       </div>
+
+      <ApiError error={dashboard.error || statsApi.error} onRetry={refresh} />
 
       {/* Pipeline status stats — the platform's live totals, up top. */}
       {stats && (
@@ -306,7 +294,7 @@ export default function DashboardView() {
                   <button
                     key={e.group}
                     className={`dash-apt-tab ${activeGroup === e.group ? 'active' : ''}`}
-                    onClick={() => setActiveGroup(e.group)}
+                    onClick={() => setPickedGroup(e.group)}
                   >
                     {e.group}
                   </button>

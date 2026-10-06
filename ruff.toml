@@ -5,7 +5,7 @@
 line-length = 79
 target-version = "py312"
 
-extend-exclude = ["venv", "ui", "frontend", "data"]
+extend-exclude = ["venv", "ui", "data"]
 
 [lint]
 # E/W = pycodestyle (PEP 8 layout/whitespace)

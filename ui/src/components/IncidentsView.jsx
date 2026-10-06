@@ -1,4 +1,6 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState } from 'react'
+import { useApi } from '../api.js'
+import ApiError from './ApiError.jsx'
 import { Tag } from './Tags.jsx'
 import { iocTagType } from './iocFormat.js'
 import './IntelViews.css'
@@ -11,76 +13,28 @@ const fmt = s => s ? new Date(s).toLocaleDateString('en-GB', { day: 'numeric', m
 // shared IOCs + actor/CVE overlap in a time window. Same interaction as the
 // Feed — a grid of boxes; click one to open it full-page.
 export default function IncidentsView({ onOpenArticle, openIncidentId }) {
-  const [rows, setRows] = useState([])
-  const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
-  const [loading, setLoading] = useState(false)
-  const [selected, setSelected] = useState(null)
+  // The open incident: { id, preview } where preview is its grid card (shown
+  // until the full record loads). Arriving from an article's "Appears in
+  // Incidents" opens that incident straight away, by id.
+  const [selected, setSelected] = useState(
+    openIncidentId != null ? { id: openIncidentId, preview: null } : null
+  )
 
-  // Arriving from an article's "Appears in Incidents" — open that incident
-  // straight to its detail. Fetched by id since it may not be on page 1.
-  useEffect(() => {
-    if (openIncidentId == null) return
-    let alive = true
-    fetch(`/api/incidents/${openIncidentId}`)
-      .then(r => r.ok ? r.json() : null)
-      .then(d => { if (alive && d) setSelected(d) })
-      .catch(() => {})
-    return () => { alive = false }
-  }, [openIncidentId])
-
-  const load = useCallback(async (pg = 1) => {
-    setLoading(true)
-    const p = new URLSearchParams({ page: pg, page_size: PAGE_SIZE })
-    try {
-      const r = await fetch(`/api/incidents?${p}`)
-      if (r.ok) {
-        const d = await r.json()
-        setRows(d.incidents)
-        setTotal(d.total)
-        setPage(pg)
-      }
-    } catch {}
-    setLoading(false)
-  }, [])
-
-  useEffect(() => { load(1) }, [load])
-
+  const params = new URLSearchParams({ page, page_size: PAGE_SIZE })
+  const { data, error, loading, reload } = useApi(`/api/incidents?${params}`)
+  const rows = data?.incidents ?? []
+  const total = data?.total ?? 0
   const totalPages = Math.ceil(total / PAGE_SIZE)
 
-  // ── Detail mode: full-page incident with a back arrow (mirrors the Feed). ──
   if (selected) {
     return (
-      <div className="feed-detail-page">
-        <div className="feed-detail-bar">
-          <button className="feed-back-btn" onClick={() => setSelected(null)}>
-            <span className="feed-back-arrow">←</span> Back to incidents
-          </button>
-        </div>
-        <div className="feed-detail-scroll">
-          <div className="incident-page">
-            <h2 className="incident-page-title">{selected.title || `Incident #${selected.id}`}</h2>
-            <div className="incident-page-meta">
-              <span><strong>{selected.article_count}</strong> articles</span>
-              <span><strong>{selected.source_count}</strong> sources</span>
-              <span>{fmt(selected.first_seen_at)} – {fmt(selected.last_seen_at)}</span>
-            </div>
-            {selected.description && (
-              <p className="incident-page-desc">
-                <span className="ai-badge">AI</span>
-                {selected.description}
-              </p>
-            )}
-            <IncidentDetail
-              id={selected.id}
-              keyIocs={selected.key_iocs}
-              actors={selected.top_actors}
-              cves={selected.top_cves}
-              onOpenArticle={onOpenArticle}
-            />
-          </div>
-        </div>
-      </div>
+      <IncidentPage
+        id={selected.id}
+        preview={selected.preview}
+        onBack={() => setSelected(null)}
+        onOpenArticle={onOpenArticle}
+      />
     )
   }
 
@@ -95,18 +49,20 @@ export default function IncidentsView({ onOpenArticle, openIncidentId }) {
         <span className="intel-count">{loading ? <span className="spinner" /> : `${total.toLocaleString()} incidents`}</span>
       </div>
 
+      <ApiError error={error} onRetry={reload} />
+
       <div className="incidents-grid-body">
         {loading && rows.length === 0 ? (
           <div className="intel-empty" style={{ padding: 40 }}><span className="spinner" /></div>
         ) : rows.length === 0 ? (
-          <div className="intel-empty">No incidents yet. Clustering runs on the pipeline's IOC-feed cadence.</div>
+          <div className="intel-empty">No incidents yet. Clustering runs periodically while the pipeline is running.</div>
         ) : (
           <div className="incidents-grid">
             {rows.map(inc => {
               const actors = inc.top_actors || []
               const cves = inc.top_cves || []
               return (
-                <button key={inc.id} className="incident-card" onClick={() => setSelected(inc)}>
+                <button key={inc.id} className="incident-card" onClick={() => setSelected({ id: inc.id, preview: inc })}>
                   <div className="incident-card-top">
                     <span className="badge badge-corr">{inc.article_count} art</span>
                     <span className="incident-card-src">{inc.source_count} src</span>
@@ -131,9 +87,9 @@ export default function IncidentsView({ onOpenArticle, openIncidentId }) {
 
       {totalPages > 1 && (
         <div className="intel-pagination">
-          <button className="btn btn-ghost" disabled={page <= 1} onClick={() => load(page - 1)}>← Prev</button>
+          <button className="btn btn-ghost" disabled={page <= 1} onClick={() => setPage(page - 1)}>← Prev</button>
           <span className="page-info">Page {page} of {totalPages}</span>
-          <button className="btn btn-ghost" disabled={page >= totalPages} onClick={() => load(page + 1)}>Next →</button>
+          <button className="btn btn-ghost" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>Next →</button>
         </div>
       )}
     </div>
@@ -153,18 +109,51 @@ function groupIocs(keyIocs) {
   return g
 }
 
-function IncidentDetail({ id, keyIocs, actors, cves, onOpenArticle }) {
-  const [articles, setArticles] = useState(null)
+// Full-page incident with a back arrow (mirrors the Feed).
+function IncidentPage({ id, preview, onBack, onOpenArticle }) {
+  const { data, error, reload } = useApi(`/api/incidents/${id}`)
+  const inc = data ?? preview
 
-  useEffect(() => {
-    let alive = true
-    fetch(`/api/incidents/${id}`)
-      .then(r => r.ok ? r.json() : null)
-      .then(d => { if (alive) setArticles(d ? d.articles : []) })
-      .catch(() => { if (alive) setArticles([]) })
-    return () => { alive = false }
-  }, [id])
+  return (
+    <div className="feed-detail-page">
+      <div className="feed-detail-bar">
+        <button className="feed-back-btn" onClick={onBack}>
+          <span className="feed-back-arrow">←</span> Back to incidents
+        </button>
+      </div>
+      <div className="feed-detail-scroll">
+        <div className="incident-page">
+          <ApiError error={error} onRetry={reload} />
+          {inc ? (
+            <>
+              <h2 className="incident-page-title">{inc.title || `Incident #${inc.id}`}</h2>
+              <div className="incident-page-meta">
+                <span><strong>{inc.article_count}</strong> articles</span>
+                <span><strong>{inc.source_count}</strong> sources</span>
+                <span>{fmt(inc.first_seen_at)} – {fmt(inc.last_seen_at)}</span>
+              </div>
+              {inc.description && (
+                <p className="incident-page-desc">
+                  <span className="ai-badge">AI</span>
+                  {inc.description}
+                </p>
+              )}
+              <IncidentDetail
+                keyIocs={inc.key_iocs}
+                actors={inc.top_actors}
+                cves={inc.top_cves}
+                articles={data?.articles ?? null}
+                onOpenArticle={onOpenArticle}
+              />
+            </>
+          ) : !error && <div className="drill-loading"><span className="spinner" /></div>}
+        </div>
+      </div>
+    </div>
+  )
+}
 
+function IncidentDetail({ keyIocs, actors, cves, articles, onOpenArticle }) {
   const grouped = groupIocs(keyIocs)
   const hasAttrib = (actors && actors.length) || (cves && cves.length)
 

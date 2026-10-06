@@ -18,4 +18,9 @@ export default defineConfig([
       parserOptions: { ecmaFeatures: { jsx: true } },
     },
   },
+  {
+    // Build tooling runs under Node, not in the browser.
+    files: ['vite.config.js'],
+    languageOptions: { globals: globals.node },
+  },
 ])

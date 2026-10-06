@@ -1,15 +1,14 @@
 """AI labeling — the context-dependent judgments, in one call.
 
-When ``AI_LABELING_ENABLED`` is set, enrichment calls :func:`label_article`
-instead of the keyword classifiers in ``topics.py`` / ``categories.py``. One
-OpenRouter chat-completion returns a small JSON object:
+Enrichment calls :func:`label_article` for every article. One OpenRouter
+chat-completion returns a small JSON object:
 
     {"topics": [...], "sectors": [...], "countries": [...], "actors": [...],
      "confidence": {"overall": 0.0-1.0, "actors": {...}, "sectors": {...},
                     "countries": {...}}}
 
 * ``topics``     — subset of the four topic keys; **empty means not
-  intel-relevant** (the relevance gate, same contract as ``classify_topics``).
+  intel-relevant** (the relevance gate).
 * ``sectors``    — subset of the 16 CISA critical-infrastructure sector names.
 * ``countries``  — canonical short country names.
 * ``actors``     — threat actors discussed, canonicalized to MITRE names.
@@ -34,8 +33,12 @@ import time
 from curl_cffi import requests as cffi_requests
 
 from .. import config
-from .categories import COUNTRY_TERMS, SECTOR_KEYWORDS, canonicalize_actors
-from .topics import TOPIC_KEYS
+from .taxonomy import (
+    COUNTRY_TERMS,
+    SECTOR_KEYWORDS,
+    TOPIC_KEYS,
+    canonicalize_actors,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -344,6 +347,17 @@ def label_article(
     result["usage"] = usage
     result["model"] = model_name
     return result
+
+
+def ai_categories(labels: dict) -> dict:
+    """The ``articles.categories_json`` shape for a :func:`label_article`
+    result (actors are stored under ``groups``)."""
+    return {
+        "countries": labels["countries"],
+        "sectors": labels["sectors"],
+        "groups": labels["actors"],
+        "confidence": labels["confidence"],
+    }
 
 
 _INCIDENT_SYSTEM_PROMPT = (

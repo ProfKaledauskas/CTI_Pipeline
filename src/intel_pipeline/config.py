@@ -9,21 +9,31 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent
 # Existing environment variables win, so container config isn't overridden.
 load_dotenv(BASE_DIR / ".env")
 
+
+def _env_bool(name: str, default: bool) -> bool:
+    """Unset/blank -> default; "0"/"false"/"no"/"off" -> False; else True."""
+    raw = os.getenv(name, "").strip().lower()
+    if not raw:
+        return default
+    return raw not in ("0", "false", "no", "off")
+
+
+def _env_int(name: str, default: int) -> int:
+    return int(os.getenv(name, str(default)))
+
+
+def _env_float(name: str, default: float) -> float:
+    return float(os.getenv(name, str(default)))
+
+
 FEED_FILE = Path(
     os.getenv(
         "INTEL_FEED_FILE", str(BASE_DIR / "Resources" / "working_sources.txt")
     )
 )
 
-SITEMAP_SOURCE_FILE = Path(
-    os.getenv(
-        "INTEL_SITEMAP_SOURCE_FILE",
-        str(BASE_DIR / "Resources" / "urls_without_rss.txt"),
-    )
-)
-
 DB_HOST = os.getenv("INTEL_DB_HOST", "127.0.0.1")
-DB_PORT = int(os.getenv("INTEL_DB_PORT", "5432"))
+DB_PORT = _env_int("INTEL_DB_PORT", 5432)
 DB_NAME = os.getenv("INTEL_DB_NAME", "intel_pipeline")
 DB_USER = os.getenv("INTEL_DB_USER", "intel")
 DB_PASSWORD = os.getenv("INTEL_DB_PASSWORD", "intel")
@@ -40,10 +50,10 @@ DATABASE_DSN = os.getenv(
     ),
 )
 
-REQUEST_TIMEOUT = int(os.getenv("INTEL_REQUEST_TIMEOUT", "20"))
+REQUEST_TIMEOUT = _env_int("INTEL_REQUEST_TIMEOUT", 20)
 IMPERSONATE = os.getenv("INTEL_IMPERSONATE", "chrome")
-MIN_SECONDS_BETWEEN_REQUESTS_PER_DOMAIN = float(
-    os.getenv("MIN_SECONDS_BETWEEN_REQUESTS_PER_DOMAIN", "1.0")
+MIN_SECONDS_BETWEEN_REQUESTS_PER_DOMAIN = _env_float(
+    "MIN_SECONDS_BETWEEN_REQUESTS_PER_DOMAIN", 1.0
 )
 
 
@@ -78,15 +88,13 @@ RATE_LIMIT_OVERRIDES = _parse_rate_limit_overrides(
 # and client-side-rendered pages that extract to (near-)empty text.
 # Set INTEL_BROWSER_ENGINE=camoufox to escalate to the hardened Firefox
 # build (requires the optional "camoufox" package).
-BROWSER_FALLBACK_ENABLED = os.getenv("INTEL_BROWSER_FALLBACK", "1") != "0"
+BROWSER_FALLBACK_ENABLED = _env_bool("INTEL_BROWSER_FALLBACK", True)
 BROWSER_ENGINE = os.getenv("INTEL_BROWSER_ENGINE", "chromium")
-BROWSER_TIMEOUT = int(os.getenv("INTEL_BROWSER_TIMEOUT", "45"))
-BROWSER_CHALLENGE_WAIT_SECONDS = float(
-    os.getenv("INTEL_BROWSER_CHALLENGE_WAIT", "4.0")
+BROWSER_TIMEOUT = _env_int("INTEL_BROWSER_TIMEOUT", 45)
+BROWSER_CHALLENGE_WAIT_SECONDS = _env_float(
+    "INTEL_BROWSER_CHALLENGE_WAIT", 4.0
 )
-BROWSER_CHALLENGE_RETRIES = int(
-    os.getenv("INTEL_BROWSER_CHALLENGE_RETRIES", "3")
-)
+BROWSER_CHALLENGE_RETRIES = _env_int("INTEL_BROWSER_CHALLENGE_RETRIES", 3)
 
 # Reddit OAuth (app-only / client_credentials). Reddit blocks unauthenticated
 # .rss access, so subreddit feeds are fetched through the API instead. Create
@@ -102,9 +110,7 @@ REDDIT_USER_AGENT = os.getenv(
 # IOC extraction (iocsearcher). Social-media handles (Twitter/GitHub/etc.)
 # are extracted but off by default — they are noise for most CTI. Flip on to
 # emit them as observables (e.g. for actor profiling).
-INDICATOR_SOCIAL_HANDLES = (
-    os.getenv("INTEL_INDICATOR_SOCIAL_HANDLES", "0") == "1"
-)
+INDICATOR_SOCIAL_HANDLES = _env_bool("INTEL_INDICATOR_SOCIAL_HANDLES", False)
 # Benign domains/emails to drop from extracted IOCs (a domain that is a cited
 # source, not an indicator). Merged at runtime with the tracked feed domains.
 ALLOWLIST_DOMAINS_FILE = Path(
@@ -114,18 +120,18 @@ ALLOWLIST_DOMAINS_FILE = Path(
     )
 )
 # Actor aliases that are also common words/products (chromium, cobalt, ...);
-# dropped from group matching to cut false positives. Min alias length also
-# guards against short/ambiguous tokens.
+# never used to locate evidence snippets for an AI-assigned actor. Min alias
+# length also guards against short/ambiguous tokens.
 AMBIGUOUS_ALIASES_FILE = Path(
     os.getenv(
         "INTEL_AMBIGUOUS_ALIASES_FILE",
         str(BASE_DIR / "Resources" / "ambiguous_aliases.txt"),
     )
 )
-MIN_ALIAS_LENGTH = int(os.getenv("INTEL_MIN_ALIAS_LENGTH", "4"))
+MIN_ALIAS_LENGTH = _env_int("INTEL_MIN_ALIAS_LENGTH", 4)
 # Bare sector keywords that are also common words (gas, oil, police, ...);
-# dropped from sector matching to cut false positives. Each affected sector
-# keeps more specific multi-word variants so real mentions still match.
+# never used to locate evidence snippets for an AI-assigned sector. Each
+# affected sector keeps more specific multi-word variants.
 AMBIGUOUS_SECTOR_KEYWORDS_FILE = Path(
     os.getenv(
         "INTEL_AMBIGUOUS_SECTOR_KEYWORDS_FILE",
@@ -133,39 +139,32 @@ AMBIGUOUS_SECTOR_KEYWORDS_FILE = Path(
     )
 )
 
-FEED_FETCH_INTERVAL_SECONDS = 1800
-SITEMAP_FETCH_INTERVAL_SECONDS = 21600
-SITEMAP_DISCOVERY_INTERVAL_SECONDS = 86400
-
-# 0 = no limit
-MAX_SITEMAP_URLS_PER_SOURCE = int(
-    os.getenv("INTEL_MAX_SITEMAP_URLS_PER_SOURCE", "0")
-)
-MAX_PLAINTEXT_URLS_PER_SITEMAP = int(
-    os.getenv("INTEL_MAX_PLAINTEXT_URLS_PER_SITEMAP", "0")
+FEED_FETCH_INTERVAL_SECONDS = _env_int(
+    "INTEL_FEED_FETCH_INTERVAL_SECONDS", 1800
 )
 
-# 0 = process all pending
-ENRICH_LIMIT_PER_RUN = int(os.getenv("INTEL_ENRICH_LIMIT_PER_RUN", "0"))
+# Pipeline stages selectable from the API (None = all of them).
+PIPELINE_STAGES: tuple[str, ...] = ("ingest", "enrich", "export")
+
+# Enrich worker threads. Each one claims ENRICH_BATCH_SIZE articles at a time;
+# small batches keep the work spread evenly across workers.
+ENRICH_WORKERS = _env_int("INTEL_ENRICH_WORKERS", 4)
+ENRICH_BATCH_SIZE = max(1, _env_int("INTEL_ENRICH_BATCH_SIZE", 10))
 # Each enrich batch atomically CLAIMS the rows it selects (stamps
 # articles.enrich_claimed_at) so the other enrich workers skip in-flight rows
 # even after the SKIP LOCKED row lock releases. A claim older than this many
 # seconds is treated as abandoned (a crashed worker) and becomes reclaimable.
-# Must comfortably exceed the time to process one batch.
-ENRICH_CLAIM_LEASE_SECONDS = int(
-    os.getenv("INTEL_ENRICH_CLAIM_LEASE_SECONDS", "1800")
-)
-CATEGORIZE_LIMIT_PER_RUN = int(
-    os.getenv("INTEL_CATEGORIZE_LIMIT_PER_RUN", "0")
-)
+# A worker releases whatever it has not started once half the lease is used,
+# so a slow batch can never outlive its claim.
+ENRICH_CLAIM_LEASE_SECONDS = _env_int("INTEL_ENRICH_CLAIM_LEASE_SECONDS", 1800)
 
-MIN_ARTICLE_LENGTH = int(os.getenv("INTEL_MIN_ARTICLE_LENGTH", "200"))
+MIN_ARTICLE_LENGTH = _env_int("INTEL_MIN_ARTICLE_LENGTH", 200)
 
 # Fuzzy near-duplicate detection (SimHash). Two articles within this Hamming
 # distance (of 64 bits) are treated as the same story; the later one is folded
 # into the earlier as a duplicate. 0 disables.
-NEAR_DUP_ENABLED = os.getenv("INTEL_NEAR_DUP_ENABLED", "1") != "0"
-SIMHASH_MAX_DISTANCE = int(os.getenv("INTEL_SIMHASH_MAX_DISTANCE", "3"))
+NEAR_DUP_ENABLED = _env_bool("INTEL_NEAR_DUP_ENABLED", True)
+SIMHASH_MAX_DISTANCE = _env_int("INTEL_SIMHASH_MAX_DISTANCE", 3)
 
 LOG_LEVEL = os.getenv("INTEL_LOG_LEVEL", "INFO")
 
@@ -181,9 +180,7 @@ MITRE_BUNDLE_URL = os.getenv(
 )
 # Re-download bundle if older than this many days
 # (0 = never refresh automatically)
-MITRE_BUNDLE_MAX_AGE_DAYS = int(
-    os.getenv("INTEL_MITRE_BUNDLE_MAX_AGE_DAYS", "30")
-)
+MITRE_BUNDLE_MAX_AGE_DAYS = _env_int("INTEL_MITRE_BUNDLE_MAX_AGE_DAYS", 30)
 
 OPENCTI_URL = os.getenv("OPENCTI_URL")
 OPENCTI_TOKEN = os.getenv("OPENCTI_TOKEN")
@@ -197,58 +194,51 @@ STIX_EXPORT_DIR = Path(
     os.getenv("INTEL_STIX_EXPORT_DIR", str(BASE_DIR / "data" / "stix_bundles"))
 )
 # Articles with no extractable STIX content: skip vs emit a minimal Report.
-STIX_SKIP_EMPTY = os.getenv("INTEL_STIX_SKIP_EMPTY", "1") != "0"
-STIX_EXPORT_BATCH = int(os.getenv("INTEL_STIX_EXPORT_BATCH", "50"))
-STIX_EXPORT_INTERVAL_SECONDS = int(
-    os.getenv("INTEL_STIX_EXPORT_INTERVAL_SECONDS", "300")
+STIX_SKIP_EMPTY = _env_bool("INTEL_STIX_SKIP_EMPTY", True)
+STIX_EXPORT_BATCH = _env_int("INTEL_STIX_EXPORT_BATCH", 50)
+STIX_EXPORT_INTERVAL_SECONDS = _env_int(
+    "INTEL_STIX_EXPORT_INTERVAL_SECONDS", 300
 )
 
 # Structured IOC feeds (CISA KEV, abuse.ch, Spamhaus, ...): pre-typed, labeled
 # indicators that skip article enrichment and land straight in the indicators
 # tables as high-confidence data. No-auth feeds run out of the box; abuse.ch
 # feeds (ThreatFox/URLhaus/Feodo) activate when INTEL_ABUSECH_AUTHKEY is set.
-IOC_FEEDS_ENABLED = os.getenv("INTEL_IOC_FEEDS_ENABLED", "1") != "0"
-IOC_FEED_INTERVAL_SECONDS = int(
-    os.getenv("INTEL_IOC_FEED_INTERVAL_SECONDS", "3600")
-)
+IOC_FEEDS_ENABLED = _env_bool("INTEL_IOC_FEEDS_ENABLED", True)
+IOC_FEED_INTERVAL_SECONDS = _env_int("INTEL_IOC_FEED_INTERVAL_SECONDS", 3600)
 
 # Incident clustering: group articles describing the same event/campaign via
 # union-find over shared strong IOCs (hashes/IPs/domains/URLs) and actor+CVE
 # overlap, only linking articles within INCIDENT_WINDOW_DAYS of each other. An
 # IOC cited by more than INCIDENT_MAX_IOC_FANOUT articles is treated as too
 # generic to link on. Recomputed on INCIDENT_INTERVAL_SECONDS.
-INCIDENT_CLUSTERING_ENABLED = (
-    os.getenv("INTEL_INCIDENT_CLUSTERING_ENABLED", "1") != "0"
+INCIDENT_CLUSTERING_ENABLED = _env_bool(
+    "INTEL_INCIDENT_CLUSTERING_ENABLED", True
 )
-INCIDENT_WINDOW_DAYS = int(os.getenv("INTEL_INCIDENT_WINDOW_DAYS", "14"))
-INCIDENT_MAX_IOC_FANOUT = int(
-    os.getenv("INTEL_INCIDENT_MAX_IOC_FANOUT", "60")
-)
-INCIDENT_INTERVAL_SECONDS = int(
-    os.getenv("INTEL_INCIDENT_INTERVAL_SECONDS", "10800")
-)
+INCIDENT_WINDOW_DAYS = _env_int("INTEL_INCIDENT_WINDOW_DAYS", 14)
+INCIDENT_MAX_IOC_FANOUT = _env_int("INTEL_INCIDENT_MAX_IOC_FANOUT", 60)
+INCIDENT_INTERVAL_SECONDS = _env_int("INTEL_INCIDENT_INTERVAL_SECONDS", 10800)
 
 # CVE enrichment: EPSS exploit-probability (FIRST.org, batch, no auth) + a
 # known-exploited flag from our CISA KEV feed. NVD CVSS is optional and slow
 # (rate-limited); leave INTEL_NVD_API_KEY empty to skip it.
-CVE_ENRICH_ENABLED = os.getenv("INTEL_CVE_ENRICH_ENABLED", "1") != "0"
-CVE_ENRICH_MAX_AGE_DAYS = int(os.getenv("INTEL_CVE_ENRICH_MAX_AGE_DAYS", "7"))
+CVE_ENRICH_ENABLED = _env_bool("INTEL_CVE_ENRICH_ENABLED", True)
+CVE_ENRICH_MAX_AGE_DAYS = _env_int("INTEL_CVE_ENRICH_MAX_AGE_DAYS", 7)
 NVD_API_KEY = os.getenv("INTEL_NVD_API_KEY", "")
 
 # NVD CVSS enrichment. NVD serves one CVE per request and is rate-limited
 # (5 req / 30s without a key, 50 with one), so CVSS severity is filled in as a
 # gradual trickle across runs, highest-risk CVEs (KEV/EPSS) first. Set
 # INTEL_NVD_API_KEY to speed it up; INTEL_NVD_CVSS_ENABLED=0 to skip entirely.
-NVD_CVSS_ENABLED = os.getenv("INTEL_NVD_CVSS_ENABLED", "1") != "0"
-NVD_MAX_PER_RUN = int(os.getenv("INTEL_NVD_MAX_PER_RUN", "150"))
+NVD_CVSS_ENABLED = _env_bool("INTEL_NVD_CVSS_ENABLED", True)
+NVD_MAX_PER_RUN = _env_int("INTEL_NVD_MAX_PER_RUN", 150)
 ABUSECH_AUTHKEY = os.getenv("INTEL_ABUSECH_AUTHKEY", "")
 
 # ── AI labeling (topics / relevance / sector / country) ──────────────────────
-# When enabled, enrichment labels each article with one OpenRouter call instead
-# of the keyword classifiers. Topics are still the relevance gate; actor groups
-# still come from MITRE. The keyword code stays as the disabled-mode path.
+# Every article is labeled by one OpenRouter call: topics (the relevance gate),
+# sectors, countries, actors and confidence. There is no offline fallback —
+# without OPENROUTER_API_KEY the enrich stage refuses to start.
 # Model is OpenRouter's "vendor/model" slug (openai-compatible chat endpoint).
-AI_LABELING_ENABLED = os.getenv("INTEL_AI_LABELING_ENABLED", "0") != "0"
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
 OPENROUTER_BASE_URL = os.getenv(
     "INTEL_OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"
@@ -256,29 +246,24 @@ OPENROUTER_BASE_URL = os.getenv(
 AI_LABEL_MODEL = os.getenv("INTEL_AI_LABEL_MODEL", "openai/gpt-4o-mini")
 # Article text is truncated before sending — labeling rarely needs the tail,
 # and it caps per-call input cost (~4 chars/token).
-AI_LABEL_MAX_CHARS = int(os.getenv("INTEL_AI_LABEL_MAX_CHARS", "6000"))
-AI_LABEL_TIMEOUT = int(os.getenv("INTEL_AI_LABEL_TIMEOUT", "30"))
-AI_LABEL_MAX_RETRIES = int(os.getenv("INTEL_AI_LABEL_MAX_RETRIES", "3"))
-AI_LABEL_BACKOFF = float(os.getenv("INTEL_AI_LABEL_BACKOFF", "2.0"))
+AI_LABEL_MAX_CHARS = _env_int("INTEL_AI_LABEL_MAX_CHARS", 6000)
+AI_LABEL_TIMEOUT = _env_int("INTEL_AI_LABEL_TIMEOUT", 30)
+AI_LABEL_MAX_RETRIES = _env_int("INTEL_AI_LABEL_MAX_RETRIES", 3)
+AI_LABEL_BACKOFF = _env_float("INTEL_AI_LABEL_BACKOFF", 2.0)
 # Enrich failures park the article as 'pending'; a re-label pass retries it up
 # to this many total attempts before leaving it parked.
-AI_LABEL_MAX_ATTEMPTS = int(os.getenv("INTEL_AI_LABEL_MAX_ATTEMPTS", "5"))
-AI_RELABEL_INTERVAL_SECONDS = int(
-    os.getenv("INTEL_AI_RELABEL_INTERVAL_SECONDS", "900")
+AI_LABEL_MAX_ATTEMPTS = _env_int("INTEL_AI_LABEL_MAX_ATTEMPTS", 5)
+AI_RELABEL_INTERVAL_SECONDS = _env_int(
+    "INTEL_AI_RELABEL_INTERVAL_SECONDS", 900
 )
-AI_RELABEL_LIMIT_PER_RUN = int(
-    os.getenv("INTEL_AI_RELABEL_LIMIT_PER_RUN", "50")
-)
+AI_RELABEL_LIMIT_PER_RUN = _env_int("INTEL_AI_RELABEL_LIMIT_PER_RUN", 50)
 
 # AI-written incident descriptions (one cheap call per NEW/changed cluster;
-# cached by membership hash across recomputes). Defaults to whatever the
-# labeling flag is. The per-run cap bounds a cold first recompute.
-AI_INCIDENT_SUMMARY_ENABLED = (
-    os.getenv("INTEL_AI_INCIDENT_SUMMARY_ENABLED", "").strip().lower()
-    not in ("0", "false", "no")
-    if os.getenv("INTEL_AI_INCIDENT_SUMMARY_ENABLED", "").strip()
-    else AI_LABELING_ENABLED
+# cached by membership hash across recomputes). The per-run cap bounds a cold
+# first recompute.
+AI_INCIDENT_SUMMARY_ENABLED = _env_bool(
+    "INTEL_AI_INCIDENT_SUMMARY_ENABLED", True
 )
-AI_INCIDENT_SUMMARY_MAX_PER_RUN = int(
-    os.getenv("INTEL_AI_INCIDENT_SUMMARY_MAX_PER_RUN", "250")
+AI_INCIDENT_SUMMARY_MAX_PER_RUN = _env_int(
+    "INTEL_AI_INCIDENT_SUMMARY_MAX_PER_RUN", 250
 )

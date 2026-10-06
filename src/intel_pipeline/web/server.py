@@ -9,42 +9,100 @@ import json
 import logging
 import threading
 from collections import deque
+from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Optional
 
 import psycopg
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, Response
+import stix2
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
 from pydantic import BaseModel
 
 from .. import config
-from ..analysis.categories import extract_category_snippets
-from ..db import get_connection
-from ..db.queries import (
+from ..analysis.taxonomy import (
+    APT_GROUPS,
+    COUNTRY_TERMS,
+    SECTOR_KEYWORDS,
+    TOPIC_KEYS,
+    extract_category_snippets,
+)
+from ..db import (
+    delete_article,
+    delete_source,
+    get_article_connections,
+    get_article_detail,
     get_article_for_export,
     get_article_indicators,
     get_article_rich_indicators,
     get_cited_domains,
+    get_counts,
+    get_dashboard_data,
     get_feed_summary,
     get_incident,
     get_incident_articles,
     get_indicator_articles,
     get_indicator_stats,
+    init_db,
     list_enriched_cves,
     list_feed_indicators,
     list_incidents,
-    mark_article_categorized,
+    list_sources_with_stats,
     purge_discards,
+    register_feed_source,
+    search_articles,
+    select_article_ids,
+    set_article_categories,
     set_source_priority,
+    source_exists,
 )
 from ..stix_export import article_to_bundle
 from ..utils import base_url_from_url, domain_from_url, normalize_url
 
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="Threat Intelligence Pipeline", version="1.0.0")
+# One pool for all request handlers; opened with the app, closed on shutdown.
+_db_pool = ConnectionPool(
+    config.DATABASE_DSN,
+    min_size=1,
+    max_size=10,
+    kwargs={"row_factory": dict_row},
+    open=False,
+)
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    _db_pool.open()
+    try:
+        yield
+    finally:
+        # Give a running pipeline a moment to hand back its claimed articles.
+        _pipeline.stop()
+        _pipeline.wait(timeout=10)
+        _db_pool.close()
+
+
+app = FastAPI(
+    title="Threat Intelligence Pipeline", version="1.0.0", lifespan=_lifespan
+)
+
+
+@app.exception_handler(psycopg.Error)
+async def _database_error(request: Request, exc: psycopg.Error):
+    logger.error(
+        "DB error on %s %s: %s", request.method, request.url.path, exc
+    )
+    return JSONResponse(status_code=500, content={"detail": "Database error"})
+
+
+def _db():
+    """A pooled connection; commits on success, rolls back on error."""
+    return _db_pool.connection()
 
 
 # ---------------------------------------------------------------------------
@@ -56,8 +114,6 @@ def _worker_tag(thread_name: str) -> str:
     """Map a thread name to a worker category for log filtering."""
     if thread_name.startswith("enrich"):
         return "enrich"
-    if thread_name.startswith("categorize"):
-        return "categorize"
     if thread_name == "gather":
         return "gather"
     return "system"
@@ -165,6 +221,11 @@ class PipelineManager:
             self._status = "stopping"
         return "stopping"
 
+    def wait(self, timeout: float) -> None:
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout)
+
     def status(self) -> dict:
         with self._lock:
             return {
@@ -190,21 +251,15 @@ _pipeline = PipelineManager()
 # Routes
 # ---------------------------------------------------------------------------
 
-# Serve React build (ui/dist → frontend/dist), fall back to legacy frontend/
-_REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
-_DIST_DIR = _REPO_ROOT / "frontend" / "dist"
-_LEGACY_DIR = _REPO_ROOT / "frontend"
+# The React build (ui/ → ui/dist, `npm run build`), served as the SPA.
+_UI_DIST = Path(__file__).resolve().parents[3] / "ui" / "dist"
 
-_SERVE_DIR = _DIST_DIR if (_DIST_DIR / "index.html").exists() else _LEGACY_DIR
-
-app.mount(
-    "/assets", StaticFiles(directory=str(_SERVE_DIR / "assets")), name="assets"
-) if (_SERVE_DIR / "assets").exists() else None
-app.mount("/static", StaticFiles(directory=str(_LEGACY_DIR)), name="static")
-
-
-def _get_conn() -> psycopg.Connection:
-    return get_connection(config.DATABASE_DSN)
+if (_UI_DIST / "assets").exists():
+    app.mount(
+        "/assets",
+        StaticFiles(directory=str(_UI_DIST / "assets")),
+        name="assets",
+    )
 
 
 # ── Pipeline control ────────────────────────────────────────────────────────
@@ -219,34 +274,23 @@ def pipeline_start(
         False, description="Bypass interval gates (single-source only)"
     ),
     stage: Optional[str] = Query(
-        None, description="Pipeline stage: 'ingest', 'enrich', or omit for all"
+        None,
+        description="Pipeline stage: "
+        + ", ".join(f"'{s}'" for s in config.PIPELINE_STAGES)
+        + ", or omit for all",
     ),
 ):
-    if stage is not None and stage not in ("ingest", "enrich", "categorize"):
+    if stage is not None and stage not in config.PIPELINE_STAGES:
         raise HTTPException(
             status_code=400,
-            detail=(
-                "stage must be 'ingest', 'enrich', 'categorize', or omitted"
-            ),
+            detail="stage must be one of "
+            + ", ".join(config.PIPELINE_STAGES)
+            + ", or omitted",
         )
     if source_id is not None:
-        try:
-            with _get_conn() as conn:
-                with conn.cursor() as cur:
-                    cur.execute(
-                        "SELECT id FROM sources WHERE id = %s", (source_id,)
-                    )
-                    if cur.fetchone() is None:
-                        raise HTTPException(
-                            status_code=404, detail="Source not found"
-                        )
-        except HTTPException:
-            raise
-        except Exception as exc:
-            logger.error(
-                "DB error validating source_id %s: %s", source_id, exc
-            )
-            raise HTTPException(status_code=500, detail="Database error")
+        with _db() as conn:
+            if not source_exists(conn, source_id):
+                raise HTTPException(status_code=404, detail="Source not found")
     elif force:
         raise HTTPException(status_code=400, detail="force requires source_id")
 
@@ -281,493 +325,14 @@ def pipeline_logs(since: int = Query(0, ge=0)):
     return _pipeline.logs(since_index=since)
 
 
+# ── Sources ─────────────────────────────────────────────────────────────────
+
+
 @app.get("/api/sources")
 def list_sources():
     """Return all sources with per-source article stats for the UI."""
-    sql = """
-        SELECT
-            s.id,
-            s.name,
-            s.domain,
-            s.base_url,
-            s.priority,
-            COUNT(a.id) AS article_count,
-            COUNT(a.id) FILTER (WHERE a.status = 'enriched') AS enriched_count,
-            COUNT(a.id) FILTER (WHERE a.status = 'discovered')
-                AS discovered_count,
-            COUNT(a.id) FILTER (WHERE a.status = 'error') AS error_count,
-            COUNT(a.id) FILTER (WHERE a.status = 'filtered') AS filtered_count,
-            COUNT(a.id) FILTER (WHERE a.status = 'outdated') AS outdated_count,
-            MAX(a.published_at) AS latest_article_at,
-            MAX(a.first_seen_at) AS last_seen_at,
-            (SELECT COUNT(*) FROM discovery_endpoints de
-             WHERE de.source_id = s.id) AS endpoint_count,
-            (SELECT COUNT(*) FROM discovery_endpoints de
-             WHERE de.source_id = s.id
-               AND de.last_error IS NOT NULL) AS endpoint_error_count,
-            (SELECT COUNT(*) FROM discovery_endpoints de
-             WHERE de.source_id = s.id
-               AND de.endpoint_type = 'feed') AS feed_count,
-            (SELECT de.last_checked_at FROM discovery_endpoints de
-             WHERE de.source_id = s.id AND de.endpoint_type = 'feed'
-             ORDER BY de.last_checked_at DESC NULLS LAST
-             LIMIT 1) AS feed_last_checked_at,
-            (SELECT de.last_success_at FROM discovery_endpoints de
-             WHERE de.source_id = s.id AND de.endpoint_type = 'feed'
-             ORDER BY de.last_success_at DESC NULLS LAST
-             LIMIT 1) AS feed_last_success_at,
-            (SELECT de.last_error FROM discovery_endpoints de
-             WHERE de.source_id = s.id AND de.endpoint_type = 'feed'
-               AND de.last_error IS NOT NULL
-             ORDER BY de.last_checked_at DESC NULLS LAST
-             LIMIT 1) AS feed_last_error
-        FROM sources s
-        LEFT JOIN articles a ON a.source_id = s.id
-        GROUP BY s.id, s.name, s.domain, s.base_url, s.priority
-        ORDER BY s.priority ASC, s.name
-    """
-    try:
-        with _get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(sql)
-                rows = cur.fetchall()
-    except Exception as exc:
-        logger.error("DB error listing sources: %s", exc)
-        raise HTTPException(status_code=500, detail="Database error")
-
-    result = []
-    for row in rows:
-        item = dict(row)
-        for dt_field in (
-            "latest_article_at",
-            "last_seen_at",
-            "feed_last_checked_at",
-            "feed_last_success_at",
-        ):
-            if item.get(dt_field):
-                item[dt_field] = item[dt_field].isoformat()
-        result.append(item)
-    return result
-
-
-@app.get("/api/articles")
-def list_articles(
-    q: Optional[str] = Query(None, description="Keyword search"),
-    status: Optional[str] = Query(None, description="Filter by status"),
-    source_id: Optional[int] = Query(None, description="Filter by source ID"),
-    date_from: Optional[date] = Query(
-        None, description="Published on or after (YYYY-MM-DD)"
-    ),
-    date_to: Optional[date] = Query(
-        None, description="Published on or before (YYYY-MM-DD)"
-    ),
-    country: Optional[str] = Query(
-        None, description="Filter by country in categories_json"
-    ),
-    sector: Optional[str] = Query(
-        None, description="Filter by sector in categories_json"
-    ),
-    group: Optional[str] = Query(
-        None, description="Filter by threat group in categories_json"
-    ),
-    topic: Optional[str] = Query(
-        None, description="Filter by intel topic (cyber/political/...)"
-    ),
-    sort: Optional[str] = Query(
-        None,
-        description=(
-            "Sort order: 'recent' = first_seen_at DESC,"
-            " 'pubdate' = published_at DESC, default = relevance"
-        ),
-    ),
-    page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=100),
-):
-    """Return paginated articles, optionally filtered by keyword,
-    source, and date range."""
-    offset = (page - 1) * page_size
-
-    conditions = []
-    params: list = []
-
-    if status:
-        conditions.append("a.status = %s")
-        params.append(status)
-
-    if source_id:
-        conditions.append("a.source_id = %s")
-        params.append(source_id)
-
-    if date_from:
-        conditions.append("a.published_at >= %s")
-        params.append(date_from)
-
-    if date_to:
-        conditions.append("a.published_at < %s + interval '1 day'")
-        params.append(date_to)
-
-    if q and q.strip():
-        kw = f"%{q.strip()}%"
-        conditions.append(
-            "(a.title ILIKE %s OR a.summary ILIKE %s"
-            " OR a.article_text ILIKE %s)"
-        )
-        params.extend([kw, kw, kw])
-
-    if country and country.strip():
-        conditions.append(
-            "a.categories_json::jsonb -> 'countries' @> %s::jsonb"
-        )
-        params.append(json.dumps([country.strip()]))
-
-    if sector and sector.strip():
-        conditions.append("a.categories_json::jsonb -> 'sectors' @> %s::jsonb")
-        params.append(json.dumps([sector.strip()]))
-
-    if group and group.strip():
-        conditions.append("a.categories_json::jsonb -> 'groups' @> %s::jsonb")
-        params.append(json.dumps([group.strip()]))
-
-    if topic and topic.strip():
-        conditions.append("a.topics_json::jsonb @> %s::jsonb")
-        params.append(json.dumps([topic.strip()]))
-
-    where_clause = ("WHERE " + " AND ".join(conditions)) if conditions else ""
-
-    count_sql = f"""
-        SELECT COUNT(*) AS total
-        FROM articles a
-        {where_clause}
-    """
-
-    _relevance_order = (
-        "("
-        "COALESCE(jsonb_array_length("
-        "a.categories_json::jsonb -> 'countries'), 0) +"
-        "COALESCE(jsonb_array_length("
-        "a.categories_json::jsonb -> 'sectors'), 0) +"
-        "COALESCE(jsonb_array_length("
-        "a.categories_json::jsonb -> 'groups'), 0) +"
-        "COALESCE(jsonb_array_length("
-        "a.indicators_json::jsonb -> 'cves'), 0) +"
-        "COALESCE(jsonb_array_length("
-        "a.indicators_json::jsonb -> 'ips'), 0) +"
-        "COALESCE(jsonb_array_length("
-        "a.indicators_json::jsonb -> 'hashes'), 0)"
-        ") DESC, COALESCE(a.published_at, a.first_seen_at) DESC"
-        " NULLS LAST, a.id DESC"
-    )
-    _order_by = {
-        "recent": "a.first_seen_at DESC NULLS LAST, a.id DESC",
-        "pubdate": "COALESCE(a.published_at, a.first_seen_at) DESC"
-        " NULLS LAST, a.id DESC",
-    }.get(sort or "", _relevance_order)
-
-    data_sql = f"""
-        SELECT
-            a.id,
-            a.url,
-            a.canonical_url,
-            a.title,
-            a.summary,
-            a.ai_summary,
-            a.published_at,
-            a.status,
-            a.indicators_json,
-            a.categories_json,
-            a.topics_json,
-            a.categories_reviewed,
-            a.first_seen_at,
-            a.fetched_at,
-            s.name  AS source_name,
-            s.domain AS source_domain
-        FROM articles a
-        LEFT JOIN sources s ON s.id = a.source_id
-        {where_clause}
-        ORDER BY {_order_by}
-        LIMIT %s OFFSET %s
-    """
-
-    try:
-        with _get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(count_sql, params)
-                total = cur.fetchone()["total"]
-
-                cur.execute(data_sql, params + [page_size, offset])
-                rows = cur.fetchall()
-    except Exception as exc:
-        logger.error("DB error listing articles: %s", exc)
-        raise HTTPException(status_code=500, detail="Database error")
-
-    articles = []
-    for row in rows:
-        item = dict(row)
-        for json_field, default in (
-            ("indicators_json", {}),
-            (
-                "categories_json",
-                {"countries": [], "sectors": [], "groups": []},
-            ),
-            ("topics_json", []),
-        ):
-            if item.get(json_field):
-                try:
-                    item[json_field.replace("_json", "")] = json.loads(
-                        item[json_field]
-                    )
-                except (json.JSONDecodeError, TypeError):
-                    item[json_field.replace("_json", "")] = default
-            else:
-                item[json_field.replace("_json", "")] = default
-            del item[json_field]
-
-        for dt_field in ("published_at", "first_seen_at", "fetched_at"):
-            if item.get(dt_field):
-                item[dt_field] = item[dt_field].isoformat()
-
-        articles.append(item)
-
-    return {
-        "total": total,
-        "page": page,
-        "page_size": page_size,
-        "articles": articles,
-    }
-
-
-@app.get("/api/articles/{article_id}")
-def get_article(article_id: int):
-    """Return full article detail including article_text."""
-    sql = """
-        SELECT
-            a.*,
-            s.name   AS source_name,
-            s.domain AS source_domain
-        FROM articles a
-        LEFT JOIN sources s ON s.id = a.source_id
-        WHERE a.id = %s
-    """
-
-    try:
-        with _get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(sql, (article_id,))
-                row = cur.fetchone()
-    except Exception as exc:
-        logger.error("DB error fetching article %d: %s", article_id, exc)
-        raise HTTPException(status_code=500, detail="Database error")
-
-    if not row:
-        raise HTTPException(status_code=404, detail="Article not found")
-
-    article = dict(row)
-
-    if article.get("canonical_id") and not article.get("article_text"):
-        try:
-            with _get_conn() as conn:
-                with conn.cursor() as cur:
-                    cur.execute(
-                        "SELECT article_text FROM articles WHERE id = %s",
-                        (article["canonical_id"],),
-                    )
-                    primary = cur.fetchone()
-            if primary:
-                article["article_text"] = primary["article_text"]
-                article["_text_from_canonical"] = True
-        except Exception:
-            pass
-
-    # Track whether categories have been processed (non-null in DB)
-    # before clearing the raw field
-    article["categories_processed"] = bool(article.get("categories_json"))
-
-    _list_default_fields = ("outbound_links_json", "topics_json")
-    for json_field in (
-        "indicators_json",
-        "discovered_via_json",
-        "discovery_sources_json",
-        "categories_json",
-        "outbound_links_json",
-        "topics_json",
-    ):
-        default = [] if json_field in _list_default_fields else {}
-        if article.get(json_field):
-            try:
-                article[json_field.replace("_json", "")] = json.loads(
-                    article[json_field]
-                )
-            except (json.JSONDecodeError, TypeError):
-                article[json_field.replace("_json", "")] = default
-        else:
-            article[json_field.replace("_json", "")] = default
-        article.pop(json_field, None)
-
-    categories = article.get("categories") or {}
-    if categories and (
-        categories.get("countries")
-        or categories.get("sectors")
-        or categories.get("groups")
-    ):
-        article["category_snippets"] = extract_category_snippets(
-            title=article.get("title"),
-            summary=article.get("summary"),
-            text=article.get("article_text"),
-            categories=categories,
-        )
-    else:
-        article["category_snippets"] = {
-            "countries": {},
-            "sectors": {},
-            "groups": {},
-        }
-
-    for dt_field in (
-        "published_at",
-        "source_lastmod_at",
-        "first_seen_at",
-        "last_seen_at",
-        "fetched_at",
-    ):
-        if article.get(dt_field):
-            article[dt_field] = article[dt_field].isoformat()
-
-    # Per-IOC records with confidence, corroboration, CVE enrichment and feed
-    # provenance — the normalized indicators view the flat blob can't express.
-    try:
-        with _get_conn() as conn:
-            article["rich_indicators"] = get_article_rich_indicators(
-                conn, article_id
-            )
-    except Exception as exc:
-        logger.warning(
-            "Could not load rich indicators for article %s: %s",
-            article_id,
-            exc,
-        )
-        article["rich_indicators"] = []
-
-    return article
-
-
-@app.get("/api/articles/{article_id}/connections")
-def get_article_connections(
-    article_id: int,
-    limit: int = Query(10, ge=1, le=50),
-):
-    """Related intelligence for one article — powers the detail's Connections:
-
-    * ``similar``     — articles that share a threat actor (same campaign angle).
-    * ``shared_iocs`` — articles that cite one of this article's indicators.
-    * ``incident``    — the incident cluster this article belongs to (or null).
-    """
-    similar: list[dict] = []
-    shared: list[dict] = []
-    incident: dict | None = None
-    try:
-        with _get_conn() as conn:
-            with conn.cursor() as cur:
-                # Actors of this article (from its AI categories).
-                cur.execute(
-                    "SELECT categories_json FROM articles WHERE id = %s",
-                    (article_id,),
-                )
-                row = cur.fetchone()
-                if row is None:
-                    raise HTTPException(
-                        status_code=404, detail="Article not found"
-                    )
-                actors: list[str] = []
-                if row.get("categories_json"):
-                    try:
-                        cats = json.loads(row["categories_json"]) or {}
-                        actors = cats.get("groups") or []
-                    except (json.JSONDecodeError, TypeError):
-                        actors = []
-
-                # Similar: shares >=1 actor (distinct from raw IOC overlap).
-                if actors:
-                    cur.execute(
-                        """
-                        SELECT a.id, a.title,
-                               COALESCE(a.canonical_url, a.url) AS url,
-                               a.published_at, s.name AS source_name
-                        FROM articles a
-                        LEFT JOIN sources s ON s.id = a.source_id
-                        WHERE a.id <> %s
-                          AND a.status = 'enriched'
-                          AND a.categories_json IS NOT NULL
-                          AND (a.categories_json::jsonb -> 'groups')
-                              ?| %s::text[]
-                        ORDER BY a.published_at DESC NULLS LAST
-                        LIMIT %s
-                        """,
-                        (article_id, actors, limit),
-                    )
-                    similar = [dict(r) for r in cur.fetchall()]
-
-                # Shared IOCs: other articles citing the same indicators.
-                cur.execute(
-                    """
-                    SELECT a.id, a.title,
-                           COALESCE(a.canonical_url, a.url) AS url,
-                           a.published_at, s.name AS source_name,
-                           COUNT(DISTINCT ai2.indicator_id) AS shared
-                    FROM article_indicators ai1
-                    JOIN article_indicators ai2
-                      ON ai2.indicator_id = ai1.indicator_id
-                     AND ai2.article_id <> ai1.article_id
-                    JOIN articles a ON a.id = ai2.article_id
-                    LEFT JOIN sources s ON s.id = a.source_id
-                    WHERE ai1.article_id = %s
-                      AND a.status = 'enriched'
-                    GROUP BY a.id, a.title, a.canonical_url, a.url,
-                             a.published_at, s.name
-                    ORDER BY shared DESC, a.published_at DESC NULLS LAST
-                    LIMIT %s
-                    """,
-                    (article_id, limit),
-                )
-                shared = [dict(r) for r in cur.fetchall()]
-
-                # Incident membership.
-                cur.execute(
-                    """
-                    SELECT i.id, i.title, i.article_count, i.source_count,
-                           i.first_seen_at, i.last_seen_at
-                    FROM articles a
-                    JOIN incidents i ON i.id = a.incident_id
-                    WHERE a.id = %s
-                    """,
-                    (article_id,),
-                )
-                inc_row = cur.fetchone()
-                if inc_row:
-                    incident = dict(inc_row)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.error(
-            "DB error fetching connections for %s: %s", article_id, exc
-        )
-        raise HTTPException(status_code=500, detail="Database error")
-
-    def _iso(items: list[dict]) -> list[dict]:
-        for it in items:
-            if it.get("published_at"):
-                it["published_at"] = it["published_at"].isoformat()
-        return items
-
-    if incident:
-        for f in ("first_seen_at", "last_seen_at"):
-            if incident.get(f):
-                incident[f] = incident[f].isoformat()
-
-    return {
-        "similar": _iso(similar),
-        "shared_iocs": _iso(shared),
-        "incident": incident,
-    }
+    with _db() as conn:
+        return list_sources_with_stats(conn)
 
 
 class AddSourceRequest(BaseModel):
@@ -783,69 +348,28 @@ def add_source(body: AddSourceRequest):
         raise HTTPException(status_code=400, detail="URL is required")
 
     domain = domain_from_url(url)
-    base_url = base_url_from_url(url)
-    name = (body.name or "").strip() or domain
-
-    upsert_source_sql = """
-        INSERT INTO sources (name, domain, base_url)
-        VALUES (%s, %s, %s)
-        ON CONFLICT (domain) DO UPDATE SET
-            name = COALESCE(NULLIF(EXCLUDED.name, ''), sources.name),
-            base_url =
-                COALESCE(NULLIF(EXCLUDED.base_url, ''), sources.base_url),
-            updated_at = NOW()
-        RETURNING *, (xmax <> 0) AS already_existed
-    """
-    upsert_endpoint_sql = """
-        INSERT INTO discovery_endpoints (source_id, endpoint_type, url)
-        VALUES (%s, %s, %s)
-        ON CONFLICT (endpoint_type, url) DO UPDATE SET
-            source_id =
-                COALESCE(EXCLUDED.source_id, discovery_endpoints.source_id),
-            updated_at = NOW()
-        RETURNING id, (xmax <> 0) AS already_existed
-    """
-
-    try:
-        with _get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(upsert_source_sql, (name, domain, base_url))
-                source = dict(cur.fetchone())
-                source_existed = source.pop("already_existed", False)
-                cur.execute(upsert_endpoint_sql, (source["id"], "feed", url))
-                ep_row = dict(cur.fetchone())
-                endpoint_existed = ep_row.get("already_existed", False)
-            conn.commit()
-    except Exception as exc:
-        logger.error("DB error adding source: %s", exc)
-        raise HTTPException(status_code=500, detail="Database error")
+    with _db() as conn:
+        source, source_existed, endpoint_existed = register_feed_source(
+            conn,
+            name=(body.name or "").strip() or domain,
+            domain=domain,
+            base_url=base_url_from_url(url),
+            feed_url=url,
+        )
 
     if source_existed and endpoint_existed:
-        logger.info(
-            "Add source: already registered — domain=%s url=%s id=%s",
-            domain,
-            url,
-            source["id"],
-        )
+        outcome = "already registered"
     elif source_existed:
-        logger.info(
-            "Add source: new endpoint on existing source"
-            " — domain=%s url=%s id=%s",
-            domain,
-            url,
-            source["id"],
-        )
+        outcome = "new endpoint on existing source"
     else:
-        logger.info(
-            "Add source: new source registered — domain=%s url=%s id=%s",
-            domain,
-            url,
-            source["id"],
-        )
-
-    for dt_field in ("created_at", "updated_at", "last_sitemap_discovery_at"):
-        if source.get(dt_field):
-            source[dt_field] = source[dt_field].isoformat()
+        outcome = "new source registered"
+    logger.info(
+        "Add source: %s — domain=%s url=%s id=%s",
+        outcome,
+        domain,
+        url,
+        source["id"],
+    )
 
     _persist_source_to_file(url)
 
@@ -879,46 +403,16 @@ def _persist_source_to_file(url: str) -> None:
 def list_discovered_domains(limit: int = Query(100, ge=1, le=500)):
     """Return external domains cited in enriched articles that are
     not yet tracked sources."""
-    try:
-        with _get_conn() as conn:
-            rows = get_cited_domains(conn, limit=limit)
-    except Exception as exc:
-        logger.error("DB error fetching cited domains: %s", exc)
-        raise HTTPException(status_code=500, detail="Database error")
-    return rows
+    with _db() as conn:
+        return get_cited_domains(conn, limit=limit)
 
 
 @app.delete("/api/sources/{source_id}", status_code=200)
 def remove_source(source_id: int):
     """Remove a source and its discovery endpoints. Articles are kept."""
-    check_sql = "SELECT id, name FROM sources WHERE id = %s"
-    null_articles_sql = (
-        "UPDATE articles SET source_id = NULL WHERE source_id = %s"
-    )
-    delete_endpoints_sql = (
-        "DELETE FROM discovery_endpoints WHERE source_id = %s"
-    )
-    delete_source_sql = "DELETE FROM sources WHERE id = %s"
-
-    try:
-        with _get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(check_sql, (source_id,))
-                row = cur.fetchone()
-                if not row:
-                    raise HTTPException(
-                        status_code=404, detail="Source not found"
-                    )
-                cur.execute(null_articles_sql, (source_id,))
-                cur.execute(delete_endpoints_sql, (source_id,))
-                cur.execute(delete_source_sql, (source_id,))
-            conn.commit()
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.error("DB error removing source %d: %s", source_id, exc)
-        raise HTTPException(status_code=500, detail="Database error")
-
+    with _db() as conn:
+        if not delete_source(conn, source_id):
+            raise HTTPException(status_code=404, detail="Source not found")
     return {"deleted": source_id}
 
 
@@ -927,44 +421,112 @@ def update_source_priority(
     source_id: int, priority: int = Query(..., ge=1, le=10)
 ):
     """Set scan priority for a source (1 = highest, 10 = lowest)."""
-    try:
-        with _get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT id FROM sources WHERE id = %s", (source_id,)
-                )
-                if not cur.fetchone():
-                    raise HTTPException(
-                        status_code=404, detail="Source not found"
-                    )
-            set_source_priority(conn, source_id, priority)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.error(
-            "DB error setting priority for source %d: %s", source_id, exc
-        )
-        raise HTTPException(status_code=500, detail="Database error")
+    with _db() as conn:
+        if not set_source_priority(conn, source_id, priority):
+            raise HTTPException(status_code=404, detail="Source not found")
     return {"source_id": source_id, "priority": priority}
 
 
-@app.delete("/api/articles/{article_id}", status_code=200)
-def delete_article(article_id: int):
-    """Permanently delete a single article."""
-    try:
-        with _get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "DELETE FROM articles WHERE id = %s RETURNING id",
-                    (article_id,),
-                )
-                row = cur.fetchone()
-            conn.commit()
-    except Exception as exc:
-        logger.error("DB error deleting article %s: %s", article_id, exc)
-        raise HTTPException(status_code=500, detail="Database error")
-    if row is None:
+# ── Articles ────────────────────────────────────────────────────────────────
+
+
+@app.get("/api/articles")
+def list_articles(
+    q: Optional[str] = Query(None, description="Keyword search"),
+    status: Optional[str] = Query(None, description="Filter by status"),
+    source_id: Optional[int] = Query(None, description="Filter by source ID"),
+    date_from: Optional[date] = Query(
+        None, description="Published on or after (YYYY-MM-DD)"
+    ),
+    date_to: Optional[date] = Query(
+        None, description="Published on or before (YYYY-MM-DD)"
+    ),
+    country: Optional[str] = Query(None, description="Filter by country"),
+    sector: Optional[str] = Query(None, description="Filter by sector"),
+    group: Optional[str] = Query(None, description="Filter by threat group"),
+    topic: Optional[str] = Query(
+        None, description="Filter by intel topic (cyber/political/...)"
+    ),
+    sort: Optional[str] = Query(
+        None,
+        description=(
+            "Sort order: 'recent' = first_seen_at DESC,"
+            " 'pubdate' = published_at DESC, default = relevance"
+        ),
+    ),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+):
+    """Return paginated articles, optionally filtered by keyword, source,
+    date range, labels and topic."""
+    with _db() as conn:
+        result = search_articles(
+            conn,
+            sort=sort,
+            limit=page_size,
+            offset=(page - 1) * page_size,
+            q=q,
+            status=status,
+            source_id=source_id,
+            date_from=date_from,
+            date_to=date_to,
+            country=country,
+            sector=sector,
+            group=group,
+            topic=topic,
+        )
+    return {
+        "total": result["total"],
+        "page": page,
+        "page_size": page_size,
+        "articles": result["rows"],
+    }
+
+
+@app.get("/api/articles/{article_id}")
+def get_article(article_id: int):
+    """Return full article detail including article_text, evidence snippets
+    for its labels, and per-IOC provenance."""
+    with _db() as conn:
+        article = get_article_detail(conn, article_id)
+        if article is None:
+            raise HTTPException(status_code=404, detail="Article not found")
+        # Per-IOC records with confidence, corroboration, CVE enrichment and
+        # feed provenance — what the flat indicators blob can't express.
+        article["rich_indicators"] = get_article_rich_indicators(
+            conn, article_id
+        )
+
+    categories = article["categories"] or {}
+    article["category_snippets"] = extract_category_snippets(
+        title=article.get("title"),
+        summary=article.get("summary"),
+        text=article.get("article_text"),
+        categories=categories,
+    )
+    return article
+
+
+@app.get("/api/articles/{article_id}/connections")
+def article_connections(
+    article_id: int,
+    limit: int = Query(10, ge=1, le=50),
+):
+    """Related intelligence for one article — powers the detail's
+    Connections: similar (shared actor), shared IOCs, and its incident."""
+    with _db() as conn:
+        connections = get_article_connections(conn, article_id, limit)
+    if connections is None:
         raise HTTPException(status_code=404, detail="Article not found")
+    return connections
+
+
+@app.delete("/api/articles/{article_id}", status_code=200)
+def remove_article(article_id: int):
+    """Permanently delete a single article."""
+    with _db() as conn:
+        if not delete_article(conn, article_id):
+            raise HTTPException(status_code=404, detail="Article not found")
     return {"deleted": article_id}
 
 
@@ -985,13 +547,8 @@ def purge_discards_endpoint(status: Optional[str] = Query(None)):
         statuses = (status,)
     else:
         statuses = tuple(_PURGEABLE_STATUSES)
-    try:
-        with _get_conn() as conn:
-            result = purge_discards(conn, statuses=statuses)
-    except Exception as exc:
-        logger.error("DB error purging discards: %s", exc)
-        raise HTTPException(status_code=500, detail="Database error")
-    return result
+    with _db() as conn:
+        return purge_discards(conn, statuses=statuses)
 
 
 class CategoriesBody(BaseModel):
@@ -1002,224 +559,29 @@ class CategoriesBody(BaseModel):
 
 @app.patch("/api/articles/{article_id}/categories")
 def patch_article_categories(article_id: int, body: CategoriesBody):
-    import json
-
-    cats = {
-        "countries": body.countries,
-        "sectors": body.sectors,
-        "groups": body.groups,
-    }
-    try:
-        with _get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT id FROM articles WHERE id = %s", (article_id,)
-                )
-                if cur.fetchone() is None:
-                    raise HTTPException(
-                        status_code=404, detail="Article not found"
-                    )
-            mark_article_categorized(
-                conn,
-                article_id=article_id,
-                categories_json=json.dumps(cats),
-                reviewed=True,
-            )
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.error(
-            "DB error patching categories for article %s: %s", article_id, exc
-        )
-        raise HTTPException(status_code=500, detail="Database error")
+    """Replace an article's labels with an analyst's manual edit."""
+    cats = body.model_dump()
+    with _db() as conn:
+        if not set_article_categories(
+            conn, article_id=article_id, categories_json=json.dumps(cats)
+        ):
+            raise HTTPException(status_code=404, detail="Article not found")
     return {"ok": True, "article_id": article_id, "categories": cats}
 
 
-@app.get("/api/dashboard/country-timeline")
-def get_country_timeline(
-    countries: str = Query("", description="Comma-separated country names"),
-    sector: Optional[str] = Query(None, description="Filter by sector"),
-    days: int = Query(90, ge=7, le=365),
-):
-    import json as _json
-    from collections import Counter
-
-    selected = [c.strip() for c in countries.split(",") if c.strip()]
-    if not selected:
-        return {"countries": [], "days": [], "series": {}}
-
-    with _get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT DATE(COALESCE(published_at, first_seen_at)) AS day,
-                       categories_json
-                FROM articles
-                WHERE categories_json IS NOT NULL AND categories_json <> 'null'
-                  AND COALESCE(published_at, first_seen_at)
-                      >= NOW() - INTERVAL '%s days'
-                ORDER BY day
-            """
-                % int(days)
-            )
-            rows = cur.fetchall()
-
-    day_set = set()
-    series: dict = {c: Counter() for c in selected}
-
-    for row in rows:
-        try:
-            cats = _json.loads(row["categories_json"])
-        except Exception:
-            continue
-        row_countries = cats.get("countries") or []
-        row_sectors = cats.get("sectors") or []
-        if sector and sector not in row_sectors:
-            continue
-        day = str(row["day"])
-        day_set.add(day)
-        for c in selected:
-            if c in row_countries:
-                series[c][day] += 1
-
-    all_days = sorted(day_set)
-    return {
-        "countries": selected,
-        "days": all_days,
-        "series": {
-            c: [series[c].get(d, 0) for d in all_days] for c in selected
-        },
-    }
+# ── Dashboard / taxonomy / stats ────────────────────────────────────────────
 
 
 @app.get("/api/dashboard")
 def get_dashboard():
     """Aggregated data for the dashboard charts."""
-    with _get_conn() as conn:
-        with conn.cursor() as cur:
-            # 1. Volume over time — articles per day
-            #    (last 90 days, enriched only)
-            cur.execute("""
-                SELECT DATE(COALESCE(published_at, first_seen_at))
-                       AS day, COUNT(*) AS cnt
-                FROM articles
-                WHERE status = 'enriched'
-                  AND COALESCE(published_at, first_seen_at)
-                      >= NOW() - INTERVAL '90 days'
-                GROUP BY day ORDER BY day
-            """)
-            volume = [
-                {"day": str(r["day"]), "cnt": r["cnt"]} for r in cur.fetchall()
-            ]
-
-            # 2. Top countries
-            cur.execute("""
-                SELECT categories_json FROM articles
-                WHERE categories_json IS NOT NULL AND categories_json <> 'null'
-            """)
-            import json as _json
-            from collections import Counter
-
-            country_cnt: Counter = Counter()
-            sector_cnt: Counter = Counter()
-            group_cnt: Counter = Counter()
-            cooccur: dict = {}  # sector -> country -> count
-
-            for row in cur.fetchall():
-                try:
-                    cats = _json.loads(row["categories_json"])
-                except Exception:
-                    continue
-                countries = cats.get("countries") or []
-                sectors = cats.get("sectors") or []
-                groups = cats.get("groups") or []
-                country_cnt.update(countries)
-                sector_cnt.update(sectors)
-                group_cnt.update(groups)
-                for sector in sectors:
-                    for country in countries:
-                        cooccur.setdefault(sector, Counter())[country] += 1
-
-            # 3. Source breakdown — per source: enriched / discovered / error
-            cur.execute("""
-                SELECT s.name, s.domain,
-                    COUNT(*) FILTER (WHERE a.status='enriched')   AS enriched,
-                    COUNT(*) FILTER (WHERE a.status='discovered')
-                        AS discovered,
-                    COUNT(*) FILTER (WHERE a.status='error')      AS error
-                FROM sources s
-                LEFT JOIN articles a ON a.source_id = s.id
-                GROUP BY s.id, s.name, s.domain
-                ORDER BY (COUNT(*) FILTER (WHERE a.status='enriched')) DESC
-                LIMIT 15
-            """)
-            sources = [dict(r) for r in cur.fetchall()]
-            for s in sources:
-                s["label"] = s["name"] or s["domain"]
-
-            # 4. APT timeline — articles per day per group
-            #    (last 90 days, top 10 groups)
-            top_groups = [g for g, _ in group_cnt.most_common(10)]
-            apt_timeline_rows: list = []
-            if top_groups:
-                cur.execute("""
-                    SELECT DATE(COALESCE(published_at, first_seen_at)) AS day,
-                           categories_json
-                    FROM articles
-                    WHERE categories_json IS NOT NULL
-                      AND categories_json <> 'null'
-                      AND COALESCE(published_at, first_seen_at)
-                          >= NOW() - INTERVAL '90 days'
-                    ORDER BY day
-                """)
-                apt_day_cnt: dict = {}  # group -> day -> count
-                for row in cur.fetchall():
-                    try:
-                        cats = _json.loads(row["categories_json"])
-                    except Exception:
-                        continue
-                    day = str(row["day"])
-                    for g in cats.get("groups") or []:
-                        if g in top_groups:
-                            apt_day_cnt.setdefault(g, Counter())[day] += 1
-                apt_timeline_rows = [
-                    {"group": g, "days": dict(apt_day_cnt.get(g, {}))}
-                    for g in top_groups
-                ]
-
-    # Serialise co-occurrence: sector -> [{country, count}]
-    cooccur_out = {
-        sector: [{"country": c, "count": n} for c, n in cnts.most_common(10)]
-        for sector, cnts in cooccur.items()
-    }
-
-    return {
-        "volume": volume,
-        "top_countries": [
-            {"name": k, "count": v} for k, v in country_cnt.most_common(20)
-        ],
-        "top_sectors": [
-            {"name": k, "count": v} for k, v in sector_cnt.most_common(10)
-        ],
-        "top_groups": [
-            {"name": k, "count": v} for k, v in group_cnt.most_common(20)
-        ],
-        "sources": sources,
-        "cooccurrence": cooccur_out,
-        "apt_timeline": apt_timeline_rows,
-    }
+    with _db() as conn:
+        return get_dashboard_data(conn)
 
 
 @app.get("/api/taxonomy")
 def get_taxonomy():
-    """Return the live category taxonomy used by the UI editor."""
-    from ..analysis.categories import (
-        APT_GROUPS,
-        COUNTRY_TERMS,
-        SECTOR_KEYWORDS,
-    )
-    from ..analysis.topics import TOPIC_KEYS
-
+    """Return the label vocabularies used by the UI category editor."""
     return {
         "groups": sorted(APT_GROUPS.keys()),
         "countries": sorted(COUNTRY_TERMS.keys()),
@@ -1232,58 +594,38 @@ def get_taxonomy():
 def db_init():
     """Create all database tables (idempotent — safe to run on an
     existing DB)."""
-    try:
-        with _get_conn() as conn:
-            from ..db import init_db
-
-            init_db(conn)
-    except Exception as exc:
-        logger.error("DB init error: %s", exc)
-        raise HTTPException(status_code=500, detail=str(exc))
+    with _db() as conn:
+        init_db(conn)
     return {"ok": True}
 
 
 @app.get("/api/stats")
 def get_stats():
-    """Return article counts per status."""
-    sql = """
-        SELECT
-            COUNT(*) AS total,
-            COUNT(*) FILTER (WHERE status = 'enriched')   AS enriched,
-            COUNT(*) FILTER (WHERE status = 'discovered') AS discovered,
-            COUNT(*) FILTER (WHERE status = 'error')      AS error,
-            COUNT(*) FILTER (WHERE status = 'filtered')   AS filtered,
-            COUNT(*) FILTER (WHERE status = 'outdated')   AS outdated,
-            COUNT(*) FILTER (WHERE categories_json iS NOT NULL) AS labeled
-        FROM articles
-    """
-    _empty = {
-        "total": 0,
-        "enriched": 0,
-        "discovered": 0,
-        "error": 0,
-        "filtered": 0,
-        "outdated": 0,
-        "labeled": 0,
-    }
+    """Return article counts per status (all zero before the schema
+    exists)."""
     try:
-        with _get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(sql)
-                row = cur.fetchone()
-    except Exception as exc:
-        if "does not exist" in str(exc):
-            return _empty
-        logger.error("DB error fetching stats: %s", exc)
-        raise HTTPException(status_code=500, detail="Database error")
+        with _db() as conn:
+            return get_counts(conn)
+    except psycopg.errors.UndefinedTable:
+        return dict.fromkeys(
+            (
+                "total",
+                "enriched",
+                "discovered",
+                "pending",
+                "error",
+                "filtered",
+                "outdated",
+                "labeled",
+            ),
+            0,
+        )
 
-    return dict(row)
+
+# ── STIX export ─────────────────────────────────────────────────────────────
 
 
-# ── STIX export / structured feeds / enriched CVEs ──────────────────────────
-
-
-def _build_article_bundle(conn, article_id: int):
+def _build_article_bundle(conn, article_id: int) -> stix2.Bundle | None:
     """STIX 2.1 bundle for one article, or None if it doesn't exist. IOC
     confidence is boosted by cross-source corroboration, as the worker does."""
     article = get_article_for_export(conn, article_id)
@@ -1298,9 +640,9 @@ def _build_article_bundle(conn, article_id: int):
     return article_to_bundle(article)
 
 
-def _stix_download(payload: str, filename: str) -> Response:
+def _stix_download(bundle: stix2.Bundle, filename: str) -> Response:
     return Response(
-        content=payload,
+        content=bundle.serialize(pretty=True),
         media_type="application/json",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
@@ -1310,19 +652,11 @@ def _stix_download(payload: str, filename: str) -> Response:
 def export_article_stix(article_id: int):
     """Build and download a STIX 2.1 bundle for one article (the file-export
     button)."""
-    try:
-        with _get_conn() as conn:
-            bundle = _build_article_bundle(conn, article_id)
-        if bundle is None:
-            raise HTTPException(status_code=404, detail="Article not found")
-        payload = bundle.serialize(pretty=True)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.error("STIX export failed for article %s: %s", article_id, exc)
-        raise HTTPException(status_code=500, detail="Export failed")
-
-    return _stix_download(payload, f"article-{article_id}-stix.json")
+    with _db() as conn:
+        bundle = _build_article_bundle(conn, article_id)
+    if bundle is None:
+        raise HTTPException(status_code=404, detail="Article not found")
+    return _stix_download(bundle, f"article-{article_id}-stix.json")
 
 
 @app.get("/api/stix")
@@ -1340,94 +674,52 @@ def export_stix_multi(
     """Export many articles as one merged STIX 2.1 bundle. Target either an
     explicit ``ids`` list or a filter (status/topic/source/date). Duplicate
     STIX objects (shared author, vulnerabilities, IOCs) are deduped by id."""
-    article_ids: list[int] = []
-    if ids:
-        for part in ids.split(","):
-            part = part.strip()
-            if part.isdigit():
-                article_ids.append(int(part))
+    with _db() as conn:
+        if ids:
+            article_ids = [
+                int(part) for part in ids.split(",") if part.strip().isdigit()
+            ][:limit]
+            if not article_ids:
+                raise HTTPException(status_code=400, detail="No valid ids")
+        else:
+            article_ids = select_article_ids(
+                conn,
+                limit=limit,
+                status=status,
+                topic=topic,
+                source_id=source_id,
+                date_from=date_from,
+                date_to=date_to,
+            )
         if not article_ids:
-            raise HTTPException(status_code=400, detail="No valid ids")
-        article_ids = article_ids[:limit]
-    else:
-        conditions = ["canonical_id IS NULL"]
-        params: list = []
-        if status:
-            conditions.append("status = %s")
-            params.append(status)
-        if topic and topic.strip():
-            conditions.append("topics_json::jsonb @> %s::jsonb")
-            params.append(json.dumps([topic.strip()]))
-        if source_id:
-            conditions.append("source_id = %s")
-            params.append(source_id)
-        if date_from:
-            conditions.append("published_at >= %s")
-            params.append(date_from)
-        if date_to:
-            conditions.append("published_at < %s + interval '1 day'")
-            params.append(date_to)
-        where = " AND ".join(conditions)
-        sql = (
-            f"SELECT id FROM articles WHERE {where} "
-            f"ORDER BY id LIMIT %s"
-        )
-        try:
-            with _get_conn() as conn:
-                with conn.cursor() as cur:
-                    cur.execute(sql, params + [limit])
-                    article_ids = [r["id"] for r in cur.fetchall()]
-        except Exception as exc:
-            logger.error("DB error selecting STIX targets: %s", exc)
-            raise HTTPException(status_code=500, detail="Database error")
+            raise HTTPException(
+                status_code=404, detail="No articles match the selection"
+            )
 
-    if not article_ids:
-        raise HTTPException(
-            status_code=404, detail="No articles match the selection"
-        )
-
-    # Merge every article's objects into one bundle, de-duplicating by STIX id.
-    merged: dict = {}
-    try:
-        with _get_conn() as conn:
-            for aid in article_ids:
-                bundle = _build_article_bundle(conn, aid)
-                if bundle is None:
-                    continue
+        merged: dict = {}
+        for aid in article_ids:
+            bundle = _build_article_bundle(conn, aid)
+            if bundle is not None:
                 for obj in bundle.objects:
                     merged.setdefault(obj.id, obj)
-    except Exception as exc:
-        logger.error("STIX multi-export failed: %s", exc)
-        raise HTTPException(status_code=500, detail="Export failed")
 
     if not merged:
         raise HTTPException(status_code=404, detail="Nothing to export")
-
-    import stix2
-
     bundle = stix2.Bundle(objects=list(merged.values()), allow_custom=True)
-    payload = bundle.serialize(pretty=True)
-    fname = f"stix-bundle-{len(article_ids)}-articles.json"
-    return _stix_download(payload, fname)
+    return _stix_download(
+        bundle, f"stix-bundle-{len(article_ids)}-articles.json"
+    )
+
+
+# ── Structured feeds / enriched CVEs / indicators ───────────────────────────
 
 
 @app.get("/api/feeds")
 def list_feeds():
     """Summary of structured IOC feeds (CISA KEV, abuse.ch, Spamhaus, ...):
     per-feed indicator counts and freshness."""
-    try:
-        with _get_conn() as conn:
-            rows = get_feed_summary(conn)
-    except Exception as exc:
-        logger.error("DB error listing feeds: %s", exc)
-        raise HTTPException(status_code=500, detail="Database error")
-    out = []
-    for r in rows:
-        item = dict(r)
-        if item.get("last_seen_at"):
-            item["last_seen_at"] = item["last_seen_at"].isoformat()
-        out.append(item)
-    return out
+    with _db() as conn:
+        return get_feed_summary(conn)
 
 
 @app.get("/api/feeds/indicators")
@@ -1440,40 +732,20 @@ def list_feed_iocs(
 ):
     """Structured-feed IOCs. ``article_count`` > 0 means the IOC is also cited
     in our own articles (corroborated)."""
-    offset = (page - 1) * page_size
-    try:
-        with _get_conn() as conn:
-            result = list_feed_indicators(
-                conn,
-                feed_name=feed,
-                ioc_type=type,
-                q=q,
-                limit=page_size,
-                offset=offset,
-            )
-    except Exception as exc:
-        logger.error("DB error listing feed indicators: %s", exc)
-        raise HTTPException(status_code=500, detail="Database error")
-
-    rows = []
-    for r in result["rows"]:
-        item = dict(r)
-        if item.get("last_seen_at"):
-            item["last_seen_at"] = item["last_seen_at"].isoformat()
-        if item.get("tags_json"):
-            try:
-                item["tags"] = json.loads(item["tags_json"])
-            except (json.JSONDecodeError, TypeError):
-                item["tags"] = []
-        else:
-            item["tags"] = []
-        item.pop("tags_json", None)
-        rows.append(item)
+    with _db() as conn:
+        result = list_feed_indicators(
+            conn,
+            feed_name=feed,
+            ioc_type=type,
+            q=q,
+            limit=page_size,
+            offset=(page - 1) * page_size,
+        )
     return {
         "total": result["total"],
         "page": page,
         "page_size": page_size,
-        "indicators": rows,
+        "indicators": result["rows"],
     }
 
 
@@ -1486,31 +758,19 @@ def list_cves(
 ):
     """Enriched CVEs, highest risk first (KEV, then EPSS). Each is labeled with
     how many articles mention it and whether it also came from a feed."""
-    offset = (page - 1) * page_size
-    try:
-        with _get_conn() as conn:
-            result = list_enriched_cves(
-                conn,
-                q=q,
-                kev_only=kev_only,
-                limit=page_size,
-                offset=offset,
-            )
-    except Exception as exc:
-        logger.error("DB error listing CVEs: %s", exc)
-        raise HTTPException(status_code=500, detail="Database error")
-
-    rows = []
-    for r in result["rows"]:
-        item = dict(r)
-        if item.get("updated_at"):
-            item["updated_at"] = item["updated_at"].isoformat()
-        rows.append(item)
+    with _db() as conn:
+        result = list_enriched_cves(
+            conn,
+            q=q,
+            kev_only=kev_only,
+            limit=page_size,
+            offset=(page - 1) * page_size,
+        )
     return {
         "total": result["total"],
         "page": page,
         "page_size": page_size,
-        "cves": rows,
+        "cves": result["rows"],
     }
 
 
@@ -1522,39 +782,11 @@ def indicator_articles(
 ):
     """Articles that cite a given IOC — the drill-down behind a feed IOC or a
     CVE ('which of our articles mention this?')."""
-    try:
-        with _get_conn() as conn:
-            rows = get_indicator_articles(conn, type, value, limit=limit)
-    except Exception as exc:
-        logger.error("DB error fetching indicator articles: %s", exc)
-        raise HTTPException(status_code=500, detail="Database error")
-    out = []
-    for r in rows:
-        item = dict(r)
-        if item.get("published_at"):
-            item["published_at"] = item["published_at"].isoformat()
-        out.append(item)
-    return out
+    with _db() as conn:
+        return get_indicator_articles(conn, type, value, limit=limit)
 
 
 # ── Incidents (article clusters) ────────────────────────────────────────────
-
-
-def _parse_incident_json(item: dict) -> dict:
-    for field in ("top_actors_json", "top_cves_json", "key_iocs_json"):
-        key = field.replace("_json", "")
-        if item.get(field):
-            try:
-                item[key] = json.loads(item[field])
-            except (json.JSONDecodeError, TypeError):
-                item[key] = []
-        else:
-            item[key] = []
-        item.pop(field, None)
-    for dt_field in ("first_seen_at", "last_seen_at", "updated_at"):
-        if item.get(dt_field):
-            item[dt_field] = item[dt_field].isoformat()
-    return item
 
 
 @app.get("/api/incidents")
@@ -1563,60 +795,47 @@ def list_incidents_endpoint(
     page_size: int = Query(50, ge=1, le=200),
 ):
     """Incident clusters (same event/campaign), largest first."""
-    offset = (page - 1) * page_size
-    try:
-        with _get_conn() as conn:
-            result = list_incidents(conn, limit=page_size, offset=offset)
-    except Exception as exc:
-        logger.error("DB error listing incidents: %s", exc)
-        raise HTTPException(status_code=500, detail="Database error")
+    with _db() as conn:
+        result = list_incidents(
+            conn, limit=page_size, offset=(page - 1) * page_size
+        )
     return {
         "total": result["total"],
         "page": page,
         "page_size": page_size,
-        "incidents": [_parse_incident_json(dict(r)) for r in result["rows"]],
+        "incidents": result["rows"],
     }
 
 
 @app.get("/api/incidents/{incident_id}")
 def get_incident_endpoint(incident_id: int):
     """One incident with its member articles."""
-    try:
-        with _get_conn() as conn:
-            incident = get_incident(conn, incident_id)
-            if incident is None:
-                raise HTTPException(
-                    status_code=404, detail="Incident not found"
-                )
-            articles = get_incident_articles(conn, incident_id)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.error("DB error fetching incident %s: %s", incident_id, exc)
-        raise HTTPException(status_code=500, detail="Database error")
-
-    out = _parse_incident_json(dict(incident))
-    art_list = []
-    for r in articles:
-        a = dict(r)
-        if a.get("published_at"):
-            a["published_at"] = a["published_at"].isoformat()
-        art_list.append(a)
-    out["articles"] = art_list
-    return out
+    with _db() as conn:
+        incident = get_incident(conn, incident_id)
+        if incident is None:
+            raise HTTPException(status_code=404, detail="Incident not found")
+        incident["articles"] = get_incident_articles(conn, incident_id)
+    return incident
 
 
 # ── SPA catch-all (must be LAST so API routes match first) ──────────────────
 
 
-@app.get("/", include_in_schema=False)
-def index():
-    return FileResponse(str(_SERVE_DIR / "index.html"))
-
-
 @app.get("/{full_path:path}", include_in_schema=False)
-def spa_fallback(full_path: str):
-    idx = _SERVE_DIR / "index.html"
-    if idx.exists():
-        return FileResponse(str(idx))
-    raise HTTPException(status_code=404)
+def spa(full_path: str):
+    if full_path.startswith("api/"):
+        raise HTTPException(status_code=404, detail="Not found")
+    # Top-level build files (favicon.svg, ...) as themselves; any other path
+    # is a client-side route, answered with the SPA shell.
+    dist = _UI_DIST.resolve()
+    requested = (dist / full_path).resolve()
+    if full_path and requested.is_file() and dist in requested.parents:
+        return FileResponse(str(requested))
+    index = _UI_DIST / "index.html"
+    if not index.exists():
+        raise HTTPException(
+            status_code=404,
+            detail="UI not built — run `npm run build` in ui/, or use the"
+            " Vite dev server on :5173",
+        )
+    return FileResponse(str(index))

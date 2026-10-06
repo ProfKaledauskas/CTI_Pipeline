@@ -1,4 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
+import { useApi, sendJson } from '../api.js'
+import ApiError from './ApiError.jsx'
 import './SourcesView.css'
 
 function timeAgo(isoStr) {
@@ -15,32 +17,30 @@ const DISC_MAX = 600
 const DISC_DEFAULT = 220
 
 export default function SourcesView({ onStatsChange }) {
-  const [sources, setSources] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [discovered, setDiscovered] = useState([])
+  const sourceList = useApi('/api/sources')
+  const discoveredList = useApi('/api/sources/discovered?limit=100')
+  const sources = sourceList.data ?? []
+  const discovered = discoveredList.data ?? []
+  const [actionError, setActionError] = useState(null)
   const [discHeight, setDiscHeight] = useState(DISC_DEFAULT)
   const dragging = useRef(false)
   const startY = useRef(0)
   const startH = useRef(0)
 
-  const load = async () => {
-    setLoading(true)
-    try {
-      const r = await fetch('/api/sources')
-      if (r.ok) setSources(await r.json())
-    } catch {}
-    setLoading(false)
-    loadDiscovered()
-  }
+  const { reload: reloadSources } = sourceList
+  const { reload: reloadDiscovered } = discoveredList
+  const load = useCallback(() => { reloadSources(); reloadDiscovered() }, [reloadSources, reloadDiscovered])
 
-  const loadDiscovered = async () => {
+  // Run a mutating request; on success refresh the lists, on failure show why.
+  const act = async (request) => {
+    setActionError(null)
     try {
-      const r = await fetch('/api/sources/discovered?limit=100')
-      if (r.ok) setDiscovered(await r.json())
-    } catch {}
+      await request()
+      load(); onStatsChange()
+    } catch (err) {
+      setActionError(err)
+    }
   }
-
-  useEffect(() => { load() }, [])
 
   const onDragStart = useCallback((e) => {
     dragging.current = true
@@ -69,29 +69,18 @@ export default function SourcesView({ onStatsChange }) {
     }
   }, [])
 
-  const setPriority = async (id, val) => {
-    await fetch(`/api/sources/${id}/priority?priority=${val}`, { method: 'PATCH' })
-  }
+  const setPriority = (id, val) =>
+    act(() => sendJson('PATCH', `/api/sources/${id}/priority?priority=${val}`))
 
-  const deleteSource = async (id, name) => {
+  const deleteSource = (id, name) => {
     if (!confirm(`Remove "${name}" and its endpoints?\n\nArticles already ingested will NOT be deleted.`)) return
-    await fetch(`/api/sources/${id}`, { method: 'DELETE' })
-    load(); onStatsChange()
+    act(() => sendJson('DELETE', `/api/sources/${id}`))
   }
 
-  const addDiscovered = async (domain, url) => {
-    try {
-      const r = await fetch('/api/sources', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url, name: domain }),
-      })
-      const data = await r.json()
-      if (!r.ok) { alert(data.detail || 'Failed.'); return }
-      load(); onStatsChange()
-    } catch (err) { alert('Network error: ' + err.message) }
-  }
+  const addDiscovered = (domain, url) =>
+    act(() => sendJson('POST', '/api/sources', { url, name: domain }))
 
-  if (loading) return <div className="sources-loading"><span className="spinner" /></div>
+  if (sourceList.loading && !sourceList.data) return <div className="sources-loading"><span className="spinner" /></div>
 
   return (
     <div className="sources-shell">
@@ -105,6 +94,8 @@ export default function SourcesView({ onStatsChange }) {
           <button className="btn feed-refresh-btn" onClick={load}>↻ Refresh</button>
         </div>
       </div>
+
+      <ApiError error={sourceList.error || discoveredList.error || actionError} onRetry={load} />
 
       <div className="sources-table-wrap">
         <table className="sources-table">

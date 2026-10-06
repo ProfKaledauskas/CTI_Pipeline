@@ -1,4 +1,6 @@
-import { useState, useEffect, useCallback, Fragment } from 'react'
+import { useState, Fragment } from 'react'
+import { useApi } from '../api.js'
+import ApiError from './ApiError.jsx'
 import { Tag } from './Tags.jsx'
 import { iocTagType } from './iocFormat.js'
 import IndicatorArticles from './IndicatorArticles.jsx'
@@ -10,37 +12,24 @@ const PAGE_SIZE = 50
 // indicators. Left rail picks a feed; the table shows its IOCs, and any IOC our
 // own articles also cite ("×N articles") can be expanded to those articles.
 export default function FeedsView() {
-  const [feeds, setFeeds] = useState([])
   const [feed, setFeed] = useState('')          // '' = all feeds
-  const [rows, setRows] = useState([])
-  const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
   const [q, setQ] = useState('')
-  const [loading, setLoading] = useState(false)
   const [expanded, setExpanded] = useState(null)
 
-  useEffect(() => {
-    fetch('/api/feeds').then(r => r.ok ? r.json() : []).then(setFeeds).catch(() => {})
-  }, [])
+  const feedList = useApi('/api/feeds')
+  const feeds = feedList.data ?? []
 
-  const load = useCallback(async (pg = 1) => {
-    setLoading(true)
-    const p = new URLSearchParams({ page: pg, page_size: PAGE_SIZE })
-    if (feed) p.set('feed', feed)
-    if (q) p.set('q', q)
-    try {
-      const r = await fetch(`/api/feeds/indicators?${p}`)
-      if (r.ok) {
-        const d = await r.json()
-        setRows(d.indicators)
-        setTotal(d.total)
-        setPage(pg)
-      }
-    } catch {}
-    setLoading(false)
-  }, [feed, q])
+  const params = new URLSearchParams({ page, page_size: PAGE_SIZE })
+  if (feed) params.set('feed', feed)
+  if (q) params.set('q', q)
+  const { data, error, loading, reload } = useApi(`/api/feeds/indicators?${params}`)
+  const rows = data?.indicators ?? []
+  const total = data?.total ?? 0
 
-  useEffect(() => { load(1); setExpanded(null) }, [feed, q])
+  // A new feed or search starts over: first page, nothing expanded.
+  const selectFeed = (name) => { setFeed(name); setPage(1); setExpanded(null) }
+  const search = (text) => { setQ(text); setPage(1); setExpanded(null) }
 
   const totalPages = Math.ceil(total / PAGE_SIZE)
 
@@ -57,11 +46,11 @@ export default function FeedsView() {
       <div className="feeds-body">
         {/* Feed picker rail */}
         <div className="feeds-rail">
-          <button className={`feed-pill ${feed === '' ? 'active' : ''}`} onClick={() => setFeed('')}>
+          <button className={`feed-pill ${feed === '' ? 'active' : ''}`} onClick={() => selectFeed('')}>
             <span className="feed-name">All feeds</span>
           </button>
           {feeds.map(f => (
-            <button key={f.feed_name} className={`feed-pill ${feed === f.feed_name ? 'active' : ''}`} onClick={() => setFeed(f.feed_name)}>
+            <button key={f.feed_name} className={`feed-pill ${feed === f.feed_name ? 'active' : ''}`} onClick={() => selectFeed(f.feed_name)}>
               <span className="feed-name">{f.feed_name}</span>
               <span className="feed-num">{f.indicator_count.toLocaleString()}</span>
             </button>
@@ -75,9 +64,11 @@ export default function FeedsView() {
               className="intel-search"
               placeholder="Search IOC value…"
               defaultValue={q}
-              onKeyDown={e => { if (e.key === 'Enter') setQ(e.target.value.trim()) }}
+              onKeyDown={e => { if (e.key === 'Enter') search(e.target.value.trim()) }}
             />
           </div>
+
+          <ApiError error={feedList.error || error} onRetry={() => { feedList.reload(); reload() }} />
 
           <div className="intel-table-wrap">
             <table className="intel-table">
@@ -88,7 +79,7 @@ export default function FeedsView() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((x, i) => {
+                {rows.map(x => {
                   const key = `${x.type}:${x.value}`
                   const open = expanded === key
                   const label = [x.malware, x.threat_type].filter(Boolean).join(' · ')
@@ -131,9 +122,9 @@ export default function FeedsView() {
 
           {totalPages > 1 && (
             <div className="intel-pagination">
-              <button className="btn btn-ghost" disabled={page <= 1} onClick={() => load(page - 1)}>← Prev</button>
+              <button className="btn btn-ghost" disabled={page <= 1} onClick={() => setPage(page - 1)}>← Prev</button>
               <span className="page-info">Page {page} of {totalPages}</span>
-              <button className="btn btn-ghost" disabled={page >= totalPages} onClick={() => load(page + 1)}>Next →</button>
+              <button className="btn btn-ghost" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>Next →</button>
             </div>
           )}
         </div>

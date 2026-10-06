@@ -30,15 +30,17 @@ npm run dev
 ## Building
 
 ```bash
-npm run build    # → ../frontend/dist, which the backend serves on :8000
+npm run build    # → dist/, which the backend serves on :8000
 ```
 
 The Docker image runs this build itself, so you only need it for a native
-production-style run. `frontend/dist` is git-ignored. If it is missing, the
-backend falls back to the legacy static UI in `frontend/`.
+production-style run. `dist/` is git-ignored; without it the backend serves
+only the API (use the Vite dev server for the UI).
 
 ## Layout
 
+- `src/api.js` — `useApi` hook + `getJson`/`sendJson`: every request to the
+  backend goes through here; failures surface via `components/ApiError.jsx`
 - `src/App.jsx` — shell, tab routing, shared filter state
 - `src/components/` — one view per tab (`FeedView`, `DashboardView`,
   `CvesView`, `FeedsView`, `IncidentsView`, `SourcesView`, `OpsView`,

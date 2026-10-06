@@ -1,42 +1,47 @@
-"""Continuous threat-intelligence pipeline: fetch → enrich → categorize.
+"""Continuous threat-intelligence pipeline: gather → enrich (AI-labeled).
 
 Concurrency model (all plain threads, no asyncio)
 -------------------------------------------------
-The pipeline runs three stages as long-lived daemon threads that share
-one Postgres connection pool and one HTTP client:
+Every stage is a long-lived daemon thread sharing one Postgres connection pool,
+one HTTP client and one (lazy) browser fallback:
 
 1. Gather (1 thread, ``_gather_loop``): every FEED_FETCH_INTERVAL_SECONDS
    it fetches every due feed *serially* and writes newly discovered
    articles as ``status='discovered'``. This is the only serial stage.
 
 2. Enrich (ENRICH_WORKERS threads, ``_enrich_batch``): download each
-   article, extract text/indicators, dedupe, apply relevance gates.
+   article, extract text/indicators, dedupe, then label it with one AI call
+   (topics = the relevance gate, plus sectors/countries/actors/confidence).
    I/O-bound (network), so threads run in parallel despite the GIL.
 
-3. Categorize (CATEGORIZE_WORKERS threads, ``_categorize_batch``): tag
-   countries/sectors/threat-groups. CPU-bound keyword matching.
+3. Periodic jobs (1 thread, ``_periodic_loop``): structured IOC feeds, CVE
+   enrichment, incident clustering and the re-label pass for articles whose
+   AI call failed — each on its own interval.
 
-Stages 2 and 3 do not talk to each other directly. They pull work from
-the ``articles`` table with ``SELECT ... FOR UPDATE SKIP LOCKED``. Because
-that row lock is released as soon as the batch is fetched (long before the
-slow per-article work finishes), enrich additionally *claims* each batch by
-stamping ``enrich_claimed_at`` in the same statement (see
-``get_pending_articles``), so other workers skip in-flight rows instead of
-re-fetching them. That makes the worker pools a self-balancing job queue:
-add threads (or even a second process/machine against the same DB) and
-throughput scales without any extra coordination code.
+4. Export (1 thread, optional): ships enriched articles as STIX bundles.
 
-Scaling knobs: INTEL_ENRICH_WORKERS, INTEL_CATEGORIZE_WORKERS, and the
-pool ``max_size`` below.
+Enrich workers pull work from the ``articles`` table with
+``SELECT ... FOR UPDATE SKIP LOCKED``. Because that row lock is released as
+soon as the batch is fetched (long before the slow per-article work
+finishes), each batch is also *claimed* by stamping ``enrich_claimed_at`` in
+the same statement (see ``get_pending_articles``), so other workers skip
+in-flight rows. A worker hands back whatever it has not started when it is
+stopped or has used half its lease, so a claim never expires mid-batch. That
+makes the workers a self-balancing job queue: add threads (or even a second
+process against the same DB) and throughput scales without extra
+coordination.
+
+Scaling knobs: INTEL_ENRICH_WORKERS, INTEL_ENRICH_BATCH_SIZE.
 """
 
 import functools
 import logging
-import os
 import threading
 import time
 from collections import Counter
+from collections.abc import Callable
 from datetime import datetime, timezone
+from typing import NamedTuple
 
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
@@ -47,21 +52,18 @@ from ..analysis import (
     extract_outbound_links,
     indicators_to_blob,
 )
-from ..analysis.ai_labeler import AiLabelError, label_article
-from ..analysis.categories import extract_categories
+from ..analysis.ai_labeler import AiLabelError, ai_categories, label_article
 from ..analysis.incidents import cluster_incidents
-from ..analysis.topics import classify_topics, is_intel_relevant
 from ..collectors import build_collectors, collect_all
 from ..config import (
     AI_LABEL_MAX_ATTEMPTS,
-    AI_LABELING_ENABLED,
     AI_RELABEL_INTERVAL_SECONDS,
     AI_RELABEL_LIMIT_PER_RUN,
-    CATEGORIZE_LIMIT_PER_RUN,
     CVE_ENRICH_ENABLED,
     DATABASE_DSN,
+    ENRICH_BATCH_SIZE,
     ENRICH_CLAIM_LEASE_SECONDS,
-    ENRICH_LIMIT_PER_RUN,
+    ENRICH_WORKERS,
     FEED_FETCH_INTERVAL_SECONDS,
     FEED_FILE,
     IMPERSONATE,
@@ -72,6 +74,8 @@ from ..config import (
     MIN_ARTICLE_LENGTH,
     MIN_SECONDS_BETWEEN_REQUESTS_PER_DOMAIN,
     NEAR_DUP_ENABLED,
+    OPENROUTER_API_KEY,
+    PIPELINE_STAGES,
     RATE_LIMIT_OVERRIDES,
     REQUEST_TIMEOUT,
     SIMHASH_MAX_DISTANCE,
@@ -92,10 +96,8 @@ from ..db import (
     get_pending_articles,
     get_pending_label_articles,
     get_source_by_id,
-    get_uncategorized_articles,
     init_db,
     list_endpoints_due,
-    mark_article_categorized,
     mark_article_duplicate,
     mark_article_enriched,
     mark_article_error,
@@ -104,6 +106,7 @@ from ..db import (
     mark_article_pending_label,
     mark_endpoint_error,
     mark_endpoint_success,
+    release_enrich_claims,
     upsert_article,
     upsert_article_indicators,
     upsert_endpoint,
@@ -143,12 +146,6 @@ logger = logging.getLogger(__name__)
 
 MIN_ARTICLE_DATE = datetime(2025, 1, 1, tzinfo=timezone.utc)
 _TERMINAL_STATUSES = frozenset({"enriched", "filtered", "outdated", "error"})
-
-# ---------------------------------------------------------------------------
-# Worker counts — tunable via env if needed later
-# ---------------------------------------------------------------------------
-ENRICH_WORKERS = int(os.getenv("INTEL_ENRICH_WORKERS", "4"))
-CATEGORIZE_WORKERS = int(os.getenv("INTEL_CATEGORIZE_WORKERS", "2"))
 
 # HTTP statuses where a plain-client failure is worth retrying through the
 # browser fallback: bot-walls (403), rate-limit walls (429), and the 503s
@@ -365,13 +362,6 @@ def ingest_feeds(
                         item.published_at.date(),
                     )
                     continue
-                if item.title and item.summary:
-                    if not is_intel_relevant(
-                        f"{item.title} {item.summary}", source_domain
-                    ):
-                        skipped_irrelevant += 1
-                        logger.debug("Early relevance drop: %s", item.url)
-                        continue
                 candidate_items.append(item)
 
             existing_map = get_articles_by_urls_batch(
@@ -423,82 +413,32 @@ def ingest_feeds(
 # ---------------------------------------------------------------------------
 
 
-def _fetch_article_html(
-    http_client: HttpClient,
-    browser: BrowserFetcher | None,
+def _fetch_with_browser_fallback(
     url: str,
-) -> tuple[str, bool]:
-    """Fetch article HTML, escalating to the browser fallback when the
-    plain client is blocked. Returns (html, fetched_via_browser)."""
+    browser: BrowserFetcher | None,
+    plain_fetch: Callable[[str], str | bytes],
+    browser_fetch: Callable[[str], str | bytes],
+    challenge_text: Callable[[str | bytes], str],
+    what: str,
+) -> tuple[str | bytes, bool]:
+    """Fetch ``url`` with the plain client, escalating to the browser when it
+    is bot-walled (403/429/503), hits a recoverable transport error
+    (TLS/connection), or is handed a challenge page. Domains that needed the
+    browser go straight to it next time. Returns (content, via_browser)."""
     browser_ok = browser is not None and browser.enabled
     domain = domain_from_url(url)
 
     if browser_ok and browser.prefers_browser(domain):
-        return browser.get_text(url), True
+        return browser_fetch(url), True
 
     try:
-        html = http_client.get_text(url)
+        content = plain_fetch(url)
     except HttpError as exc:
         if not browser_ok or exc.status not in BROWSER_FALLBACK_STATUSES:
             raise
         logger.info(
-            "Blocked (HTTP %s) — retrying with browser: %s", exc.status, url
-        )
-    except NetworkError as exc:
-        if (
-            not browser_ok
-            or exc.curl_code not in BROWSER_RECOVERABLE_CURL_CODES
-        ):
-            raise
-        logger.info(
-            "Transport error (curl %s) — retrying with browser: %s",
-            exc.curl_code,
-            url,
-        )
-    else:
-        if not (browser_ok and looks_like_challenge(html)):
-            return html, False
-        logger.info("Challenge page detected — browser retry: %s", url)
-
-    html = browser.get_text(url)
-    browser.remember_domain(domain)
-    return html, True
-
-
-def _fetch_feed_bytes(
-    http_client: HttpClient,
-    browser: BrowserFetcher | None,
-    url: str,
-) -> bytes:
-    """Fetch raw feed bytes, escalating to the browser fallback when the
-    plain client is bot-walled (403/429/503), hits a recoverable transport
-    error (TLS/connection), or is handed a challenge page. Reddit feeds go
-    through the OAuth API instead (unauthenticated .rss is blocked)."""
-    domain = domain_from_url(url)
-
-    if domain == "reddit.com":
-        reddit = get_reddit_client()
-        if reddit is not None:
-            return reddit.get_feed_bytes(url)
-        # No OAuth app (Reddit froze self-serve app creation) — fall back to
-        # an honest plain .rss fetch, the way OpenCTI's connector does. This
-        # lane is rate-limited, not hard-blocked, so honor the reddit.com
-        # spacing override before firing (all 9 subreddits share the domain).
-        http_client.rate_limiter.wait(url)
-        return fetch_rss_plain(url)
-
-    browser_ok = browser is not None and browser.enabled
-
-    if browser_ok and browser.prefers_browser(domain):
-        return browser.get_bytes(url)
-
-    try:
-        content = http_client.get_bytes(url)
-    except HttpError as exc:
-        if not browser_ok or exc.status not in BROWSER_FALLBACK_STATUSES:
-            raise
-        logger.info(
-            "Feed blocked (HTTP %s) — retrying with browser: %s",
+            "%s blocked (HTTP %s) — retrying with browser: %s",
+            what,
             exc.status,
             url,
         )
@@ -509,18 +449,65 @@ def _fetch_feed_bytes(
         ):
             raise
         logger.info(
-            "Feed transport error (curl %s) — retrying with browser: %s",
+            "%s transport error (curl %s) — retrying with browser: %s",
+            what,
             exc.curl_code,
             url,
         )
     else:
-        head = content[:100_000].decode("utf-8", "ignore")
-        if not (browser_ok and looks_like_challenge(head)):
-            return content
-        logger.info("Feed challenge page detected — browser retry: %s", url)
+        if not (browser_ok and looks_like_challenge(challenge_text(content))):
+            return content, False
+        logger.info(
+            "%s challenge page detected — browser retry: %s", what, url
+        )
 
-    content = browser.get_bytes(url)
+    content = browser_fetch(url)
     browser.remember_domain(domain)
+    return content, True
+
+
+def _fetch_article_html(
+    http_client: HttpClient,
+    browser: BrowserFetcher | None,
+    url: str,
+) -> tuple[str, bool]:
+    """Fetch article HTML. Returns (html, fetched_via_browser)."""
+    return _fetch_with_browser_fallback(
+        url,
+        browser,
+        http_client.get_text,
+        lambda u: browser.get_text(u),
+        lambda html: html,
+        "Article",
+    )
+
+
+def _fetch_feed_bytes(
+    http_client: HttpClient,
+    browser: BrowserFetcher | None,
+    url: str,
+) -> bytes:
+    """Fetch raw feed bytes. Reddit feeds go through the OAuth API instead
+    (unauthenticated .rss is blocked)."""
+    if domain_from_url(url) == "reddit.com":
+        reddit = get_reddit_client()
+        if reddit is not None:
+            return reddit.get_feed_bytes(url)
+        # No OAuth app (Reddit froze self-serve app creation) — fall back to
+        # an honest plain .rss fetch, the way OpenCTI's connector does. This
+        # lane is rate-limited, not hard-blocked, so honor the reddit.com
+        # spacing override before firing (all 9 subreddits share the domain).
+        http_client.rate_limiter.wait(url)
+        return fetch_rss_plain(url)
+
+    content, _ = _fetch_with_browser_fallback(
+        url,
+        browser,
+        http_client.get_bytes,
+        lambda u: browser.get_bytes(u),
+        lambda raw: raw[:100_000].decode("utf-8", "ignore"),
+        "Feed",
+    )
     return content
 
 
@@ -547,6 +534,20 @@ def _find_near_duplicate(conn, fingerprint, bands, article_id, cve_values):
     return None
 
 
+def _store_article(pool, mark, fields: dict, source_id, iocs, **extra) -> None:
+    """Write a fetched article through ``mark`` (enriched / pending) and link
+    its IOCs into the normalized indicators tables, on one connection."""
+    with pool.connection() as conn:
+        mark(conn, **fields, **extra)
+        upsert_article_indicators(
+            conn,
+            fields["article_id"],
+            source_id,
+            iocs,
+            seen_at=fields["published_at"],
+        )
+
+
 def _enrich_batch(
     pool,
     http_client: HttpClient,
@@ -555,11 +556,11 @@ def _enrich_batch(
     source_id,
     browser: BrowserFetcher | None = None,
 ) -> int:
-    """Grab a locked batch of articles, enrich them, return count processed."""
+    """Claim a batch of articles, enrich them, return count processed."""
     with pool.connection() as conn:
         articles = get_pending_articles(
             conn,
-            ENRICH_LIMIT_PER_RUN,
+            ENRICH_BATCH_SIZE,
             source_id=source_id,
             claim_lease_seconds=ENRICH_CLAIM_LEASE_SECONDS,
         )
@@ -567,11 +568,21 @@ def _enrich_batch(
     if not articles:
         return 0
 
+    claimed_at = time.monotonic()
     source_domain_cache: dict[int, str] = {}
     processed = 0
 
-    for article in articles:
-        if stop_event and stop_event.is_set():
+    for index, article in enumerate(articles):
+        # Hand unstarted rows back rather than let the claim lapse under us
+        # (another worker would then re-fetch them) or sit out a stop.
+        out_of_lease = (
+            time.monotonic() - claimed_at > ENRICH_CLAIM_LEASE_SECONDS / 2
+        )
+        if out_of_lease or (stop_event and stop_event.is_set()):
+            unstarted = [a["id"] for a in articles[index:]]
+            with pool.connection() as conn:
+                release_enrich_claims(conn, unstarted)
+            logger.info("Released %s unstarted claims", len(unstarted))
             break
 
         source_domain = domain_from_url(article["url"])
@@ -723,67 +734,46 @@ def _enrich_batch(
                 processed += 1
                 continue
 
-            # Labeling + relevance boundary. AI path labels topics, sectors
-            # and countries in one call (actor groups stay on MITRE); on
-            # failure the article is parked as 'pending' for the re-label pass.
-            # AI-disabled path uses the keyword topic gate, and the separate
-            # categorize stage fills sectors/countries/groups by regex.
+            # Labeling + relevance boundary: one AI call returns topics,
+            # sectors, countries, actors and confidence. If it fails, the
+            # extraction is stored and the article parked as 'pending' for
+            # the periodic re-label pass (no refetch needed).
             article_title = extracted.title or article.get("title")
-            categories_json = None
-            ai_summary = None
-            if AI_LABELING_ENABLED:
-                try:
-                    ai = label_article(
-                        title=article_title,
-                        summary=article.get("summary"),
-                        text=text,
-                    )
-                except AiLabelError as exc:
-                    with pool.connection() as conn:
-                        mark_article_pending_label(
-                            conn,
-                            article_id=article["id"],
-                            canonical_url=extracted.canonical_url,
-                            title=article_title,
-                            published_at=resolved_date,
-                            article_text=text,
-                            content_hash=content_hash,
-                            indicators_json=json_dump(
-                                indicators_to_blob(iocs)
-                            ),
-                            outbound_links_json=json_dump(outbound_links),
-                            simhash_bands=bands,
-                            error=str(exc),
-                        )
-                        upsert_article_indicators(
-                            conn,
-                            article["id"],
-                            article.get("source_id"),
-                            iocs,
-                            seen_at=resolved_date,
-                        )
-                    logger.warning(
-                        "AI label failed, parked pending id=%s: %s",
-                        article["id"],
-                        exc,
-                    )
-                    processed += 1
-                    continue
-                topics = ai["topics"]
-                ai_summary = ai.get("summary") or None
-                if topics:
-                    categories_json = json_dump(
-                        {
-                            "countries": ai["countries"],
-                            "sectors": ai["sectors"],
-                            "groups": ai["actors"],
-                            "confidence": ai["confidence"],
-                        }
-                    )
-            else:
-                topics = classify_topics(text, source_domain)
+            fields = {
+                "article_id": article["id"],
+                "canonical_url": extracted.canonical_url,
+                "title": article_title,
+                "published_at": resolved_date,
+                "article_text": text,
+                "content_hash": content_hash,
+                "indicators_json": json_dump(indicators_to_blob(iocs)),
+                "outbound_links_json": json_dump(outbound_links),
+                "simhash_bands": bands,
+            }
+            try:
+                labels = label_article(
+                    title=article_title,
+                    summary=article.get("summary"),
+                    text=text,
+                )
+            except AiLabelError as exc:
+                _store_article(
+                    pool,
+                    mark_article_pending_label,
+                    fields,
+                    article.get("source_id"),
+                    iocs,
+                    error=str(exc),
+                )
+                logger.warning(
+                    "AI label failed, parked pending id=%s: %s",
+                    article["id"],
+                    exc,
+                )
+                processed += 1
+                continue
 
-            if not topics:
+            if not labels["topics"]:
                 with pool.connection() as conn:
                     mark_article_filtered(
                         conn,
@@ -796,30 +786,16 @@ def _enrich_batch(
                 processed += 1
                 continue
 
-            with pool.connection() as conn:
-                mark_article_enriched(
-                    conn,
-                    article_id=article["id"],
-                    canonical_url=extracted.canonical_url,
-                    title=article_title or article["title"],
-                    published_at=resolved_date,
-                    article_text=text,
-                    content_hash=content_hash,
-                    indicators_json=json_dump(indicators_to_blob(iocs)),
-                    outbound_links_json=json_dump(outbound_links),
-                    simhash_bands=bands,
-                    topics_json=json_dump(topics),
-                    categories_json=categories_json,
-                    ai_summary=ai_summary,
-                )
-                # Normalized IOCs for cross-article correlation / confidence.
-                upsert_article_indicators(
-                    conn,
-                    article["id"],
-                    article.get("source_id"),
-                    iocs,
-                    seen_at=resolved_date,
-                )
+            _store_article(
+                pool,
+                mark_article_enriched,
+                fields,
+                article.get("source_id"),
+                iocs,
+                topics_json=json_dump(labels["topics"]),
+                categories_json=json_dump(ai_categories(labels)),
+                ai_summary=labels["summary"] or None,
+            )
             logger.info(
                 "Enriched id=%s iocs=%s links=%s",
                 article["id"],
@@ -839,62 +815,6 @@ def _enrich_batch(
     return processed
 
 
-# ---------------------------------------------------------------------------
-# Categorize worker
-# ---------------------------------------------------------------------------
-
-
-def _categorize_batch(pool, stop_event, source_id) -> int:
-    """Grab a locked batch of enriched articles, categorize them,
-    return count."""
-    with pool.connection() as conn:
-        articles = get_uncategorized_articles(
-            conn, CATEGORIZE_LIMIT_PER_RUN, source_id=source_id
-        )
-
-    if not articles:
-        return 0
-
-    processed = 0
-    for article in articles:
-        if stop_event and stop_event.is_set():
-            break
-        try:
-            text = article.get("article_text")
-            if text is None and article.get("canonical_id"):
-                with pool.connection() as conn:
-                    with conn.cursor() as cur:
-                        cur.execute(
-                            "SELECT article_text FROM articles WHERE id = %s",
-                            (article["canonical_id"],),
-                        )
-                        row = cur.fetchone()
-                        if row:
-                            text = row["article_text"]
-
-            cats = extract_categories(
-                title=article.get("title"),
-                summary=article.get("summary"),
-                text=text,
-            )
-            with pool.connection() as conn:
-                mark_article_categorized(
-                    conn,
-                    article_id=article["id"],
-                    categories_json=json_dump(cats),
-                )
-            logger.debug("Categorized id=%s: %s", article["id"], cats)
-            processed += 1
-
-        except Exception as exc:
-            logger.exception(
-                "Categorization failed for id=%s: %s", article["id"], exc
-            )
-            processed += 1
-
-    return processed
-
-
 def _relabel_pending_batch(pool, stop_event) -> int:
     """Retry AI labeling for articles parked as 'pending' (an earlier call
     failed). Uses the stored text, so nothing is refetched. On success the
@@ -905,15 +825,12 @@ def _relabel_pending_batch(pool, stop_event) -> int:
             conn, AI_RELABEL_LIMIT_PER_RUN, AI_LABEL_MAX_ATTEMPTS
         )
 
-    if not articles:
-        return 0
-
     processed = 0
     for article in articles:
-        if stop_event and stop_event.is_set():
+        if stop_event.is_set():
             break
         try:
-            ai = label_article(
+            labels = label_article(
                 title=article.get("title"),
                 summary=article.get("summary"),
                 text=article.get("article_text"),
@@ -926,23 +843,15 @@ def _relabel_pending_batch(pool, stop_event) -> int:
             processed += 1
             continue
 
-        topics = ai["topics"]
-        categories_json = json_dump(
-            {
-                "countries": ai["countries"],
-                "sectors": ai["sectors"],
-                "groups": ai["actors"],
-                "confidence": ai["confidence"],
-            }
-        )
+        topics = labels["topics"]
         with pool.connection() as conn:
             apply_ai_labels(
                 conn,
                 article_id=article["id"],
                 topics_json=json_dump(topics),
-                categories_json=categories_json,
+                categories_json=json_dump(ai_categories(labels)),
                 relevant=bool(topics),
-                ai_summary=ai.get("summary") or None,
+                ai_summary=labels["summary"] or None,
             )
         logger.info(
             "Re-labeled pending id=%s -> %s",
@@ -951,6 +860,8 @@ def _relabel_pending_batch(pool, stop_event) -> int:
         )
         processed += 1
 
+    if processed:
+        logger.info("Re-labeled %s pending articles", processed)
     return processed
 
 
@@ -962,7 +873,6 @@ def _relabel_pending_batch(pool, stop_event) -> int:
 def _gather_loop(
     pool,
     http_client: HttpClient,
-    robots: RobotsCache,
     stop_event: threading.Event,
     source_id,
     force: bool,
@@ -978,13 +888,9 @@ def _gather_loop(
     last_feed_run: float = 0.0
 
     while not stop_event.is_set():
-        now = time.monotonic()
-
-        feed_due = force or (
-            now - last_feed_run >= FEED_FETCH_INTERVAL_SECONDS
-        )
-
-        if feed_due:
+        if force or (
+            time.monotonic() - last_feed_run >= FEED_FETCH_INTERVAL_SECONDS
+        ):
             try:
                 with pool.connection() as conn:
                     if source_id is None:
@@ -1001,20 +907,14 @@ def _gather_loop(
             except Exception:
                 logger.exception("Gather loop error (feeds)")
 
+        next_feed_in = max(
+            0.0,
+            FEED_FETCH_INTERVAL_SECONDS - (time.monotonic() - last_feed_run),
+        )
         if stop_event.is_set():
             break
-
-        # Sleep until next feed run, checking stop_event every second
-        now = time.monotonic()
-        next_feed_in = max(
-            0, FEED_FETCH_INTERVAL_SECONDS - (now - last_feed_run)
-        )
-        sleep_total = int(next_feed_in)
         logger.info("Gather idle — next feed in %ds", int(next_feed_in))
-        elapsed = 0
-        while elapsed < sleep_total and not stop_event.is_set():
-            time.sleep(1)
-            elapsed += 1
+        stop_event.wait(next_feed_in)
 
     logger.info("Gather loop stopped")
 
@@ -1024,78 +924,103 @@ def _worker_loop(
 ) -> None:
     """Drain a queue by calling batch_fn until stop_event is set."""
     logger.info("%s started", name)
-    _idle_log_interval = 60.0  # log "queue empty" at most once per minute
-    _last_idle_log: float = 0.0
     while not stop_event.is_set():
         try:
-            processed = batch_fn()
-            if processed == 0:
-                now = time.monotonic()
-                if now - _last_idle_log >= _idle_log_interval:
-                    logger.debug("%s queue empty — waiting", name)
-                    _last_idle_log = now
+            if batch_fn() == 0:
                 stop_event.wait(idle_sleep)
-            else:
-                _last_idle_log = (
-                    0.0  # reset so next idle period logs immediately
-                )
         except Exception:
             logger.exception("%s batch error", name)
             stop_event.wait(idle_sleep)
     logger.info("%s stopped", name)
 
 
-def _ioc_feed_loop(pool, stop_event, interval: int) -> None:
-    """Poll structured IOC feeds (CISA KEV, abuse.ch, ...) on a fixed interval,
-    writing their pre-typed indicators straight into the indicators tables."""
-    collectors = build_collectors()
-    logger.info("IOC feed loop started (%s collectors)", len(collectors))
-    last_run = 0.0
-    last_cluster = 0.0
-    last_relabel = 0.0
+class _PeriodicJob(NamedTuple):
+    name: str
+    interval_seconds: float
+    run: Callable[[], object]
+
+
+def _periodic_loop(
+    jobs: list[_PeriodicJob], stop_event: threading.Event
+) -> None:
+    """Run each job on its own interval (the first run is immediate) until
+    stop_event is set. Jobs run one after another on this thread, in list
+    order; a failure is logged and retried at the job's next interval."""
+    logger.info("Periodic jobs started: %s", ", ".join(j.name for j in jobs))
+    next_due = {job.name: 0.0 for job in jobs}
     while not stop_event.is_set():
-        now = time.monotonic()
-        if last_run == 0.0 or now - last_run >= interval:
+        for job in jobs:
+            if stop_event.is_set():
+                break
+            if time.monotonic() < next_due[job.name]:
+                continue
             try:
-                total = collect_all(pool, collectors)
-                logger.info("IOC feeds: %s indicators this cycle", total)
+                job.run()
             except Exception:
-                logger.exception("IOC feed loop error")
-            if CVE_ENRICH_ENABLED:
-                try:
-                    enrich_cves(pool)
-                except Exception:
-                    logger.exception("CVE enrichment error")
-                # CVSS trickle from NVD (rate-limited; fills in over runs).
-                try:
-                    enrich_nvd_cvss(pool)
-                except Exception:
-                    logger.exception("NVD CVSS enrichment error")
-            last_run = time.monotonic()
-        # Incident clustering on its own (slower) cadence.
-        if INCIDENT_CLUSTERING_ENABLED and (
-            last_cluster == 0.0
-            or now - last_cluster >= INCIDENT_INTERVAL_SECONDS
-        ):
-            try:
-                cluster_incidents(pool)
-            except Exception:
-                logger.exception("Incident clustering error")
-            last_cluster = time.monotonic()
-        # Retry AI labeling for parked 'pending' articles on its own cadence.
-        if AI_LABELING_ENABLED and (
-            last_relabel == 0.0
-            or now - last_relabel >= AI_RELABEL_INTERVAL_SECONDS
-        ):
-            try:
-                n = _relabel_pending_batch(pool, stop_event)
-                if n:
-                    logger.info("Re-labeled %s pending articles", n)
-            except Exception:
-                logger.exception("Pending re-label error")
-            last_relabel = time.monotonic()
-        stop_event.wait(min(30, interval))
-    logger.info("IOC feed loop stopped")
+                logger.exception("Periodic job failed: %s", job.name)
+            next_due[job.name] = time.monotonic() + job.interval_seconds
+        soonest = min(next_due.values()) - time.monotonic()
+        stop_event.wait(min(30.0, max(1.0, soonest)))
+    logger.info("Periodic jobs stopped")
+
+
+def _periodic_jobs(
+    pool, stop_event, run_ingest: bool, run_enrich: bool
+) -> list[_PeriodicJob]:
+    """The periodic jobs that apply to the selected stages. IOC feeds run
+    first so CVE enrichment sees freshly collected KEV entries."""
+    jobs: list[_PeriodicJob] = []
+    if run_ingest and IOC_FEEDS_ENABLED:
+        collectors = build_collectors()
+
+        def collect_ioc_feeds() -> None:
+            total = collect_all(pool, collectors)
+            logger.info("IOC feeds: %s indicators this cycle", total)
+
+        jobs.append(
+            _PeriodicJob(
+                "ioc-feeds", IOC_FEED_INTERVAL_SECONDS, collect_ioc_feeds
+            )
+        )
+    if CVE_ENRICH_ENABLED:
+        jobs.append(
+            _PeriodicJob(
+                "cve-epss",
+                IOC_FEED_INTERVAL_SECONDS,
+                functools.partial(enrich_cves, pool),
+            )
+        )
+        # CVSS trickle from NVD (rate-limited; fills in over runs).
+        jobs.append(
+            _PeriodicJob(
+                "cve-cvss",
+                IOC_FEED_INTERVAL_SECONDS,
+                functools.partial(enrich_nvd_cvss, pool),
+            )
+        )
+    if run_enrich:
+        if INCIDENT_CLUSTERING_ENABLED:
+            jobs.append(
+                _PeriodicJob(
+                    "incident-clustering",
+                    INCIDENT_INTERVAL_SECONDS,
+                    functools.partial(cluster_incidents, pool),
+                )
+            )
+        jobs.append(
+            _PeriodicJob(
+                "ai-relabel",
+                AI_RELABEL_INTERVAL_SECONDS,
+                functools.partial(_relabel_pending_batch, pool, stop_event),
+            )
+        )
+    return jobs
+
+
+def _start_thread(threads: list, name: str, target, *args) -> None:
+    t = threading.Thread(target=target, args=args, name=name, daemon=True)
+    t.start()
+    threads.append(t)
 
 
 # ---------------------------------------------------------------------------
@@ -1114,9 +1039,22 @@ def run_pipeline(
     Creates the DB schema if it doesn't exist (safe on fresh DB).
     Runs until stop_event is set (or forever if stop_event is None).
 
-    stage: None = all stages, "ingest" = gather only,
-           "enrich" = enrichment only, "categorize" = categorize only.
+    stage: None = everything, or one of PIPELINE_STAGES ("ingest" = gather +
+    IOC feeds, "enrich" = enrichment + clustering + re-labeling, "export" =
+    STIX export only).
     """
+    if stage is not None and stage not in PIPELINE_STAGES:
+        raise ValueError(f"unknown pipeline stage: {stage!r}")
+    run_ingest = stage in (None, "ingest")
+    run_enrich = stage in (None, "enrich")
+    run_export = STIX_EXPORT_MODE != "none" and stage in (None, "export")
+
+    if run_enrich and not OPENROUTER_API_KEY:
+        raise RuntimeError(
+            "OPENROUTER_API_KEY is not set — articles are labeled by the AI,"
+            " so enrichment cannot run without it"
+        )
+
     if stop_event is None:
         stop_event = threading.Event()
 
@@ -1124,18 +1062,17 @@ def run_pipeline(
     bootstrap_conn = get_connection(DATABASE_DSN)
     try:
         init_db(bootstrap_conn)
-        if stage in (None, "ingest") and source_id is None:
+        if run_ingest and source_id is None:
             register_feed_endpoints(bootstrap_conn)
     finally:
         bootstrap_conn.close()
 
-    # One shared pool for every thread. Size it so each worker can hold a
-    # connection at once (+4 headroom for the gather thread and short-lived
-    # status writes). Raising the worker counts means raising this too.
+    # One shared pool for every thread: a connection per enrich worker, plus
+    # headroom for the gather, periodic-jobs and export threads.
     pool = ConnectionPool(
         conninfo=DATABASE_DSN,
         min_size=2,
-        max_size=ENRICH_WORKERS + CATEGORIZE_WORKERS + 4,
+        max_size=ENRICH_WORKERS + 4,
         open=True,
         kwargs={"row_factory": dict_row},
     )
@@ -1149,12 +1086,6 @@ def run_pipeline(
         impersonate=IMPERSONATE,
         rate_limiter=rate_limiter,
     )
-    robots = RobotsCache(http_client)
-
-    run_ingest = stage in (None, "ingest")
-    run_enrich = stage in (None, "enrich")
-    run_categorize = stage in (None, "categorize")
-    run_export = STIX_EXPORT_MODE != "none" and stage in (None, "export")
 
     # Standby browser fallback, shared by the gather thread (blocked feeds)
     # and the enrich workers (blocked/empty articles). Lazy: no browser
@@ -1167,118 +1098,78 @@ def run_pipeline(
 
     threads: list[threading.Thread] = []
 
-    # --- Gather thread ---
     if run_ingest:
-        t = threading.Thread(
-            target=_gather_loop,
-            args=(
-                pool,
-                http_client,
-                robots,
-                stop_event,
-                source_id,
-                force,
-                browser,
-            ),
-            name="gather",
-            daemon=True,
+        _start_thread(
+            threads,
+            "gather",
+            _gather_loop,
+            pool,
+            http_client,
+            stop_event,
+            source_id,
+            force,
+            browser,
         )
-        t.start()
-        threads.append(t)
 
-    # --- Structured IOC feed collector thread ---
-    if run_ingest and IOC_FEEDS_ENABLED:
-        t = threading.Thread(
-            target=_ioc_feed_loop,
-            args=(pool, stop_event, IOC_FEED_INTERVAL_SECONDS),
-            name="ioc-feeds",
-            daemon=True,
-        )
-        t.start()
-        threads.append(t)
-
-    # --- Enrich worker threads ---
-    # Each worker runs the same batch function; get_pending_articles claims the
-    # rows it selects (enrich_claimed_at lease) so batches stay disjoint even
-    # while a batch is being processed (see module docstring).
+    # Each worker runs the same batch function; get_pending_articles claims
+    # the rows it selects (enrich_claimed_at lease) so batches stay disjoint
+    # even while a batch is being processed (see module docstring).
     if run_enrich:
+        robots = RobotsCache(http_client)
         for i in range(ENRICH_WORKERS):
-            t = threading.Thread(
-                target=_worker_loop,
-                args=(
-                    f"enrich-{i}",
-                    functools.partial(
-                        _enrich_batch,
-                        pool,
-                        http_client,
-                        robots,
-                        stop_event,
-                        source_id,
-                        browser,
-                    ),
+            _start_thread(
+                threads,
+                f"enrich-{i}",
+                _worker_loop,
+                f"enrich-{i}",
+                functools.partial(
+                    _enrich_batch,
+                    pool,
+                    http_client,
+                    robots,
                     stop_event,
+                    source_id,
+                    browser,
                 ),
-                name=f"enrich-{i}",
-                daemon=True,
+                stop_event,
             )
-            t.start()
-            threads.append(t)
 
-    # --- Categorize worker threads ---
-    if run_categorize:
-        for i in range(CATEGORIZE_WORKERS):
-            t = threading.Thread(
-                target=_worker_loop,
-                args=(
-                    f"categorize-{i}",
-                    functools.partial(
-                        _categorize_batch, pool, stop_event, source_id
-                    ),
-                    stop_event,
-                    5.0,
-                ),
-                name=f"categorize-{i}",
-                daemon=True,
-            )
-            t.start()
-            threads.append(t)
+    jobs = _periodic_jobs(pool, stop_event, run_ingest, run_enrich)
+    if jobs:
+        _start_thread(threads, "periodic", _periodic_loop, jobs, stop_event)
 
-    # --- STIX export thread (dormant unless INTEL_STIX_EXPORT_MODE is set) ---
+    # STIX export thread (dormant unless INTEL_STIX_EXPORT_MODE is set).
     exporter = build_exporter(STIX_EXPORT_MODE) if run_export else None
     if exporter is not None:
-        t = threading.Thread(
-            target=_worker_loop,
-            args=(
-                "export",
-                functools.partial(
-                    export_pending,
-                    pool,
-                    exporter,
-                    STIX_EXPORT_BATCH,
-                    STIX_SKIP_EMPTY,
-                ),
-                stop_event,
-                float(STIX_EXPORT_INTERVAL_SECONDS),
+        _start_thread(
+            threads,
+            "export",
+            _worker_loop,
+            "export",
+            functools.partial(
+                export_pending,
+                pool,
+                exporter,
+                STIX_EXPORT_BATCH,
+                STIX_SKIP_EMPTY,
             ),
-            name="export",
-            daemon=True,
+            stop_event,
+            float(STIX_EXPORT_INTERVAL_SECONDS),
         )
-        t.start()
-        threads.append(t)
 
     logger.info(
-        "Pipeline running: gather=%s enrich_workers=%s categorize_workers=%s"
+        "Pipeline running: gather=%s enrich_workers=%s periodic=[%s]"
         " export=%s",
         run_ingest,
         ENRICH_WORKERS if run_enrich else 0,
-        CATEGORIZE_WORKERS if run_categorize else 0,
+        ", ".join(j.name for j in jobs),
         STIX_EXPORT_MODE if exporter is not None else "off",
     )
 
     # Block until stop is requested, then wait for all threads to exit
     try:
-        while not stop_event.is_set():
-            time.sleep(1)
+        while not stop_event.wait(1):
+            pass
     except KeyboardInterrupt:
         logger.info("KeyboardInterrupt — stopping pipeline")
         stop_event.set()
@@ -1293,9 +1184,8 @@ def run_pipeline(
 
     try:
         with pool.connection() as conn:
-            counts = get_counts(conn)
-        logger.info("Pipeline stopped: %s", counts)
+            logger.info("Pipeline stopped: %s", get_counts(conn))
     except Exception:
-        pass
+        logger.warning("Could not read final article counts", exc_info=True)
 
     pool.close()

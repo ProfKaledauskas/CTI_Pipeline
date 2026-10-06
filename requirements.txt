@@ -1,102 +1,357 @@
-﻿annotated-doc==0.0.4
+annotated-doc==0.0.4
+    # via
+    #   fastapi
+    #   typer
 annotated-types==0.7.0
+    # via pydantic
 antlr4-python3-runtime==4.13.2
+    # via stix2-patterns
 anyio==4.13.0
+    # via
+    #   starlette
+    #   watchfiles
 babel==2.18.0
+    # via courlan
+base58==2.1.1
+    # via iocsearcher
+beautifulsoup4==4.15.0
+    # via
+    #   iocsearcher
+    #   readabilipy
+    #   types-lxml
+bech32==1.2.0
+    # via iocsearcher
 boto3==1.43.15
+    # via pycti
 botocore==1.43.15
+    # via
+    #   boto3
+    #   s3transfer
 cachebox==5.2.3
+    # via deepdiff
 cachetools==7.0.6
+    # via pycti
+cashaddress==1.0.6
+    # via iocsearcher
+cbor==1.0.0
+    # via iocsearcher
 certifi==2026.2.25
+    # via
+    #   curl-cffi
+    #   requests
+    #   trafilatura
 cffi==2.0.0
+    # via
+    #   cryptography
+    #   curl-cffi
 charset-normalizer==3.4.6
+    # via
+    #   htmldate
+    #   pdfminer-six
+    #   requests
+    #   trafilatura
 click==8.3.2
-colorama==0.4.6
+    # via
+    #   mitreattack-python
+    #   typer
+    #   uvicorn
 colour==0.1.5
+    # via mitreattack-python
 courlan==1.3.2
+    # via trafilatura
 cryptography==48.0.0
-curl_cffi==0.14.0
+    # via
+    #   pdfminer-six
+    #   pyjwt
+cssselect==1.5.0
+    # via types-lxml
+curl-cffi==0.14.0
+    # via -r requirements.in
 datefinder==0.7.3
+    # via pycti
 dateparser==1.4.0
+    # via htmldate
 deepdiff==9.1.0
+    # via mitreattack-python
 deprecation==2.1.0
+    # via pycti
+docx2python==3.6.2
+    # via iocsearcher
 drawsvg==2.4.1
-et_xmlfile==2.0.0
+    # via mitreattack-python
+et-xmlfile==2.0.0
+    # via openpyxl
+eth-hash==0.8.0
+    # via iocsearcher
 fastapi==0.135.3
+    # via
+    #   -r requirements.in
+    #   pycti
 feedparser==6.0.12
-iocsearcher==3.1.0
-filigran_sseclient==1.0.2
+    # via -r requirements.in
+filigran-sseclient==1.0.2
+    # via pycti
+greenlet==3.5.6
+    # via patchright
 h11==0.16.0
+    # via uvicorn
+html5lib==1.1
+    # via readabilipy
 htmldate==1.9.4
+    # via trafilatura
 httptools==0.7.1
+    # via uvicorn
 idna==3.11
-importlib_metadata==8.7.1
+    # via
+    #   anyio
+    #   requests
+importlib-metadata==8.7.1
+    # via opentelemetry-api
+intervaltree==3.2.1
+    # via iocsearcher
+iocsearcher==3.1.0
+    # via -r requirements.in
 jmespath==1.1.0
-jusText==3.0.2
+    # via
+    #   boto3
+    #   botocore
+jsonalias==0.1.1
+    # via solders
+justext==3.0.2
+    # via trafilatura
+langdetect==1.0.9
+    # via iocsearcher
 loguru==0.7.3
+    # via mitreattack-python
 lxml==6.0.2
-lxml_html_clean==0.4.4
-Markdown==3.10.2
+    # via
+    #   -r requirements.in
+    #   docx2python
+    #   htmldate
+    #   iocsearcher
+    #   justext
+    #   lxml-html-clean
+    #   readabilipy
+    #   trafilatura
+lxml-html-clean==0.4.4
+    # via lxml
+markdown==3.10.2
+    # via mitreattack-python
 markdown-it-py==4.2.0
+    # via rich
 mdurl==0.1.2
+    # via markdown-it-py
 mitreattack-python==6.1.0
+    # via -r requirements.in
 numpy==2.4.6
+    # via
+    #   mitreattack-python
+    #   pandas
 openpyxl==3.1.5
+    # via mitreattack-python
 opentelemetry-api==1.35.0
+    # via
+    #   opentelemetry-sdk
+    #   opentelemetry-semantic-conventions
+    #   pycti
 opentelemetry-sdk==1.35.0
+    # via pycti
 opentelemetry-semantic-conventions==0.56b0
+    # via opentelemetry-sdk
 orderly-set==5.5.0
+    # via deepdiff
 packaging==26.2
+    # via
+    #   deprecation
+    #   pooch
+    #   wheel
 pandas==3.0.3
+    # via mitreattack-python
+paragraphs==1.0.1
+    # via docx2python
 patchright==1.62.1
+    # via -r requirements.in
+pdfminer-six==20260107
+    # via iocsearcher
+phonenumbers==9.0.40
+    # via iocsearcher
 pika==1.3.2
+    # via pycti
 pillow==12.2.0
+    # via mitreattack-python
 platformdirs==4.9.6
+    # via pooch
 pooch==1.9.0
-prometheus_client==0.25.0
-Protego==0.6.0
+    # via mitreattack-python
+prometheus-client==0.25.0
+    # via pycti
+protego==0.6.0
+    # via -r requirements.in
 psycopg==3.3.3
+    # via -r requirements.in
 psycopg-binary==3.3.3
+    # via psycopg
 psycopg-pool==3.3.1
+    # via -r requirements.in
 pycparser==3.0
+    # via cffi
+pycryptodome==3.24.0
+    # via eth-hash
 pycti==7.260522.0
+    # via -r requirements.in
 pydantic==2.13.0
-pydantic_core==2.46.0
-Pygments==2.20.0
-PyJWT==2.12.1
+    # via
+    #   -r requirements.in
+    #   fastapi
+    #   pycti
+pydantic-core==2.46.0
+    # via pydantic
+pyee==13.0.1
+    # via patchright
+pygments==2.20.0
+    # via rich
+pyjwt==2.12.1
+    # via pycti
 python-dateutil==2.9.0.post0
+    # via
+    #   botocore
+    #   datefinder
+    #   dateparser
+    #   htmldate
+    #   mitreattack-python
+    #   pandas
 python-dotenv==1.2.2
+    # via
+    #   -r requirements.in
+    #   uvicorn
 python-json-logger==4.0.0
-python-magic-bin==0.4.14; sys_platform == "win32"
-python-magic==0.4.27; sys_platform != "win32"
+    # via pycti
+python-magic==0.4.27
+    # via
+    #   iocsearcher
+    #   pycti
 pytz==2026.1.post1
-PyYAML==6.0.3
+    # via
+    #   datefinder
+    #   dateparser
+    #   stix2
+pyyaml==6.0.3
+    # via
+    #   pycti
+    #   uvicorn
+readabilipy==0.3.0
+    # via iocsearcher
 regex==2026.3.32
+    # via
+    #   datefinder
+    #   dateparser
+    #   readabilipy
 requests==2.33.1
+    # via
+    #   filigran-sseclient
+    #   mitreattack-python
+    #   pooch
+    #   pycti
+    #   stix2
 rich==15.0.0
+    # via
+    #   mitreattack-python
+    #   typer
 s3transfer==0.17.1
-setuptools==82.0.1
+    # via boto3
 sgmllib3k==1.0.0
+    # via feedparser
 shellingham==1.5.4
+    # via typer
 simplejson==4.1.1
+    # via stix2
 six==1.17.0
+    # via
+    #   filigran-sseclient
+    #   html5lib
+    #   langdetect
+    #   python-dateutil
+solders==0.29.0
+    # via iocsearcher
+sortedcontainers==2.4.0
+    # via intervaltree
+soupsieve==2.10
+    # via beautifulsoup4
 starlette==1.0.0
+    # via fastapi
 stix2==3.0.2
+    # via
+    #   -r requirements.in
+    #   mitreattack-python
+    #   pycti
 stix2-patterns==2.1.2
+    # via stix2
 tabulate==0.10.0
+    # via mitreattack-python
 tld==0.13.2
+    # via courlan
 tqdm==4.67.3
+    # via mitreattack-python
 trafilatura==2.0.0
+    # via -r requirements.in
 typer==0.25.1
+    # via mitreattack-python
+types-html5lib==1.1.11.20260518
+    # via types-lxml
+types-lxml==2026.2.16
+    # via docx2python
+types-webencodings==0.6.0.20260907
+    # via types-html5lib
+typing-extensions==4.15.0
+    # via
+    #   anyio
+    #   beautifulsoup4
+    #   docx2python
+    #   fastapi
+    #   mitreattack-python
+    #   opentelemetry-api
+    #   opentelemetry-sdk
+    #   opentelemetry-semantic-conventions
+    #   psycopg
+    #   psycopg-pool
+    #   pydantic
+    #   pydantic-core
+    #   pyee
+    #   solders
+    #   starlette
+    #   types-lxml
+    #   typing-inspection
 typing-inspection==0.4.2
-typing_extensions==4.15.0
-tzdata==2025.3
+    # via
+    #   fastapi
+    #   pydantic
 tzlocal==5.3.1
+    # via dateparser
 urllib3==2.6.3
+    # via
+    #   botocore
+    #   courlan
+    #   htmldate
+    #   requests
+    #   trafilatura
 uvicorn==0.44.0
+    # via
+    #   -r requirements.in
+    #   pycti
+uvloop==0.23.0
+    # via uvicorn
 watchfiles==1.1.1
+    # via uvicorn
+webencodings==0.6.1
+    # via html5lib
 websockets==16.0
+    # via uvicorn
 wheel==0.47.0
-win32_setctime==1.2.0; sys_platform == "win32"
+    # via mitreattack-python
 xlsxwriter==3.2.9
+    # via mitreattack-python
 zipp==4.1.0
+    # via importlib-metadata
+
+# The following packages are considered to be unsafe in a requirements file:
+# setuptools

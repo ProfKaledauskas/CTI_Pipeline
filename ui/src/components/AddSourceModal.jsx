@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { sendJson } from '../api.js'
 
 export default function AddSourceModal({ onClose, onAdded }) {
   const [url, setUrl] = useState('')
@@ -16,20 +17,14 @@ export default function AddSourceModal({ onClose, onAdded }) {
     if (!url.trim()) { setMsg({ type: 'error', text: 'URL is required.' }); return }
     setLoading(true); setMsg(null)
     try {
-      const r = await fetch('/api/sources', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: url.trim(), name: name.trim() }),
-      })
-      const data = await r.json()
-      if (!r.ok) { setMsg({ type: 'error', text: data.detail || 'Failed to add source.' }); return }
+      const data = await sendJson('POST', '/api/sources', { url: url.trim(), name: name.trim() })
       setMsg({ type: data.already_existed ? 'warn' : 'ok', text: data.already_existed
         ? `"${data.source.name}" is already registered.`
         : `"${data.source.name}" added as ${data.registered_as}.` })
       setUrl(''); setName('')
       onAdded()
     } catch (err) {
-      setMsg({ type: 'error', text: 'Network error: ' + err.message })
+      setMsg({ type: 'error', text: err.message })
     } finally { setLoading(false) }
   }
 

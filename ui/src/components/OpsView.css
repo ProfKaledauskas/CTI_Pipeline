@@ -207,7 +207,6 @@
 /* Worker colour accents on the timestamp */
 .log-worker-gather     .log-ts { color: #38bdf8; }
 .log-worker-enrich     .log-ts { color: #34d399; }
-.log-worker-categorize .log-ts { color: #a78bfa; }
 .log-worker-system     .log-ts { color: var(--text3); }
 
 /* Worker tag pill */
@@ -222,5 +221,4 @@
 }
 .tag-gather     { background: #0c4a6e; color: #38bdf8; }
 .tag-enrich     { background: #064e3b; color: #34d399; }
-.tag-categorize { background: #2e1065; color: #a78bfa; }
 .tag-system     { background: var(--surface2); color: var(--text3); }

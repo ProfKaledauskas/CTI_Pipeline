@@ -1,3 +1,15 @@
+"""Label vocabularies the AI labeler snaps its output onto, plus the helpers
+built on them.
+
+* ``TOPIC_KEYS`` / ``SECTOR_KEYWORDS`` / ``COUNTRY_TERMS`` / ``APT_GROUPS`` —
+  the canonical topic, sector, country and actor names (the UI editor's
+  taxonomy too).
+* :func:`canonicalize_actors` — maps AI-named actors onto MITRE names.
+* :func:`extract_category_snippets` — finds where in the text each assigned
+  label is mentioned (evidence for the UI). The per-label term lists exist only
+  for this lookup; labeling itself is entirely the AI's job.
+"""
+
 import logging
 import re
 from pathlib import Path
@@ -14,6 +26,9 @@ from ..utils import load_nonempty_lines
 from .mitre_loader import build_apt_groups
 
 logger = logging.getLogger(__name__)
+
+# Intelligence topics, in display order. UI maps these to labels/colors.
+TOPIC_KEYS: tuple[str, ...] = ("cyber", "political", "terrorism", "military")
 
 # ── Sectors ──────────────────────────────────────────────────────────────────
 
@@ -823,7 +838,7 @@ def _build_canonical_map(groups: dict[str, list[str]]) -> dict[str, str]:
 
 _GROUP_CANONICAL: dict[str, str] = _build_canonical_map(APT_GROUPS)
 
-# ── Matching engine ──────────────────────────────────────────────────────────
+# ── Evidence patterns ────────────────────────────────────────────────────────
 
 
 def _build_pattern(terms: list[str]) -> re.Pattern:
@@ -893,56 +908,6 @@ _GROUP_PATTERNS: dict[str, re.Pattern] = {
     group: _build_pattern(_match_terms(group, aliases))
     for group, aliases in APT_GROUPS.items()
 }
-
-
-def extract_categories(
-    title: str | None,
-    summary: str | None,
-    text: str | None,
-) -> dict:
-    # Title + summary weighted higher: duplicated to match more readily
-    corpus = " ".join(filter(None, [title, summary, title, summary, text]))
-
-    countries: list[str] = []
-    for country, pat in _COUNTRY_PATTERNS.items():
-        if pat.search(corpus):
-            countries.append(country)
-
-    sectors: list[str] = []
-    for sector, pat in _SECTOR_PATTERNS.items():
-        if pat.search(corpus):
-            sectors.append(sector)
-
-    groups: set[str] = set()
-    for group, pat in _GROUP_PATTERNS.items():
-        if pat.search(corpus):
-            groups.add(_GROUP_CANONICAL.get(group, group))
-
-    return {
-        "countries": sorted(countries),
-        "sectors": sorted(sectors),
-        "groups": sorted(groups),
-    }
-
-
-def extract_groups(
-    title: str | None,
-    summary: str | None,
-    text: str | None,
-) -> list[str]:
-    """Just the MITRE-matched actor/APT groups (canonicalized).
-
-    Used on the AI-disabled path. The AI path instead lets the model name the
-    actors actually discussed (avoiding keyword false positives like 'Play'
-    matching 'Google Play') and canonicalizes them via
-    :func:`canonicalize_actors`.
-    """
-    corpus = " ".join(filter(None, [title, summary, title, summary, text]))
-    groups: set[str] = set()
-    for group, pat in _GROUP_PATTERNS.items():
-        if pat.search(corpus):
-            groups.add(_GROUP_CANONICAL.get(group, group))
-    return sorted(groups)
 
 
 def _build_actor_alias_index() -> dict[str, str]:

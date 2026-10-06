@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react'
+import { useApi } from '../api.js'
+import ApiError from './ApiError.jsx'
 import { confClass } from './iocFormat.js'
 
 const DATE_FMT = { day: 'numeric', month: 'short', year: 'numeric' }
@@ -6,19 +7,11 @@ const DATE_FMT = { day: 'numeric', month: 'short', year: 'numeric' }
 // Drill-down: the articles that cite a given IOC (type + value). Used to link a
 // feed IOC or an enriched CVE back to the articles it appears in.
 export default function IndicatorArticles({ type, value }) {
-  const [rows, setRows] = useState(null)
+  const params = new URLSearchParams({ type, value, limit: 25 })
+  const { data: rows, error, loading, reload } = useApi(`/api/indicators/articles?${params}`)
 
-  useEffect(() => {
-    let alive = true
-    const p = new URLSearchParams({ type, value, limit: 25 })
-    fetch(`/api/indicators/articles?${p}`)
-      .then(r => r.ok ? r.json() : [])
-      .then(d => { if (alive) setRows(d) })
-      .catch(() => { if (alive) setRows([]) })
-    return () => { alive = false }
-  }, [type, value])
-
-  if (rows === null) return <div className="drill-loading"><span className="spinner" /></div>
+  if (error) return <ApiError error={error} onRetry={reload} />
+  if (loading || rows === null) return <div className="drill-loading"><span className="spinner" /></div>
   if (rows.length === 0) return <div className="drill-empty">No article mentions.</div>
 
   return (

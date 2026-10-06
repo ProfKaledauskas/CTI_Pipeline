@@ -1,4 +1,6 @@
-import { useState, useEffect, useCallback, Fragment } from 'react'
+import { useState, Fragment } from 'react'
+import { useApi } from '../api.js'
+import ApiError from './ApiError.jsx'
 import IndicatorArticles from './IndicatorArticles.jsx'
 import './IntelViews.css'
 
@@ -8,32 +10,17 @@ const PAGE_SIZE = 50
 // Each row shows whether the CVE also came from a structured feed and how many
 // of our own articles mention it; expanding lists those articles.
 export default function CvesView() {
-  const [rows, setRows] = useState([])
-  const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
   const [q, setQ] = useState('')
   const [kevOnly, setKevOnly] = useState(false)
-  const [loading, setLoading] = useState(false)
   const [expanded, setExpanded] = useState(null)
 
-  const load = useCallback(async (pg = 1) => {
-    setLoading(true)
-    const p = new URLSearchParams({ page: pg, page_size: PAGE_SIZE })
-    if (q) p.set('q', q)
-    if (kevOnly) p.set('kev_only', 'true')
-    try {
-      const r = await fetch(`/api/cves?${p}`)
-      if (r.ok) {
-        const d = await r.json()
-        setRows(d.cves)
-        setTotal(d.total)
-        setPage(pg)
-      }
-    } catch {}
-    setLoading(false)
-  }, [q, kevOnly])
-
-  useEffect(() => { load(1) }, [q, kevOnly])
+  const params = new URLSearchParams({ page, page_size: PAGE_SIZE })
+  if (q) params.set('q', q)
+  if (kevOnly) params.set('kev_only', 'true')
+  const { data, error, loading, reload } = useApi(`/api/cves?${params}`)
+  const rows = data?.cves ?? []
+  const total = data?.total ?? 0
 
   const totalPages = Math.ceil(total / PAGE_SIZE)
 
@@ -52,13 +39,15 @@ export default function CvesView() {
           className="intel-search"
           placeholder="Search CVE id…"
           defaultValue={q}
-          onKeyDown={e => { if (e.key === 'Enter') setQ(e.target.value.trim()) }}
+          onKeyDown={e => { if (e.key === 'Enter') { setQ(e.target.value.trim()); setPage(1) } }}
         />
         <label className="intel-toggle">
-          <input type="checkbox" checked={kevOnly} onChange={e => setKevOnly(e.target.checked)} />
+          <input type="checkbox" checked={kevOnly} onChange={e => { setKevOnly(e.target.checked); setPage(1) }} />
           KEV only
         </label>
       </div>
+
+      <ApiError error={error} onRetry={reload} />
 
       <div className="intel-table-wrap">
         <table className="intel-table">
@@ -121,9 +110,9 @@ export default function CvesView() {
 
       {totalPages > 1 && (
         <div className="intel-pagination">
-          <button className="btn btn-ghost" disabled={page <= 1} onClick={() => load(page - 1)}>← Prev</button>
+          <button className="btn btn-ghost" disabled={page <= 1} onClick={() => setPage(page - 1)}>← Prev</button>
           <span className="page-info">Page {page} of {totalPages}</span>
-          <button className="btn btn-ghost" disabled={page >= totalPages} onClick={() => load(page + 1)}>Next →</button>
+          <button className="btn btn-ghost" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>Next →</button>
         </div>
       )}
     </div>

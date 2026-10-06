@@ -2,7 +2,7 @@
 
 A multi-source **threat-intelligence aggregation platform**. It ingests open
 sources (RSS/Atom, Reddit, structured IOC feeds), extracts and normalises
-indicators, labels and clusters what it finds, and exports it as **STIX 2.1**
+indicators, labels every article with an AI model, clusters what it finds, and exports it as **STIX 2.1**
 for an OpenCTI instance. A FastAPI backend + React dashboard sit on top.
 
 It started as a cyber-only RSS scraper; it is now a general intelligence
@@ -28,12 +28,11 @@ flowchart LR
 
     RSS --> GATHER[Gather]
     GATHER -->|discovered| DB[(PostgreSQL)]
-    DB -->|SKIP LOCKED| ENRICH[Enrich × N]
-    ENRICH --> CATEG[Categorize]
-    CATEG --> DB
-    FEEDS --> FLOOP[Feed / enrichment loop]
-    APIS --> FLOOP
-    FLOOP --> DB
+    DB -->|SKIP LOCKED| ENRICH[Enrich + AI label × N]
+    ENRICH --> DB
+    FEEDS --> PERIODIC[Periodic jobs]
+    APIS --> PERIODIC
+    PERIODIC --> DB
     DB --> EXPORT[STIX export]
     EXPORT --> OPENCTI[(OpenCTI / files)]
     DB --> API[FastAPI]
@@ -49,14 +48,14 @@ from the UI), so the deployable unit is just `postgres` + `web`.
 
 | Stage | Thread(s) | What it does |
 |---|---|---|
-| **Gather** | 1 | Polls feeds + sitemaps, dedupes URLs, inserts new ones as `discovered`. A cheap title/summary relevance pre-filter drops obvious noise before fetching. |
-| **Enrich** | N (self-balancing) | Fetches full HTML, extracts article text/date, extracts typed IOCs (regex), then **AI-labels** the article — topics/relevance, sectors, countries, actors and confidence in one call — dedupes (exact + fuzzy), writes normalised indicators. |
-| **Categorize** | 1 | Keyword country/sector/actor labelling — the **fallback path** used only when AI labeling is disabled. |
-| **Feed + enrichment loop** | 1 | Pulls structured IOC feeds, enriches CVEs (EPSS/KEV/NVD), and recomputes **incident clusters** on timers. |
+| **Gather** | 1 | Polls feeds, dedupes URLs, drops structurally irrelevant links (path rules, too old), and inserts new ones as `discovered`. |
+| **Enrich** | N (self-balancing) | Fetches full HTML, extracts article text/date, extracts typed IOCs (regex), dedupes (exact + fuzzy), then **AI-labels** the article — topics/relevance, sectors, countries, actors and confidence in one call — and writes normalised indicators. |
+| **Periodic jobs** | 1 | On their own timers: structured IOC feeds, CVE enrichment (EPSS/KEV/NVD), **incident clustering**, and the re-label pass for articles whose AI call failed. |
 | **Export** | 1 (optional) | Builds a STIX 2.1 bundle per article and ships it to files or OpenCTI. |
 
 Article lifecycle: `discovered → enriched` (or `filtered` / `outdated` /
-`error`); near/exact duplicates are folded into a canonical article.
+`error`, or `pending` while a failed AI call awaits retry); near/exact
+duplicates are folded into a canonical article.
 
 ---
 
@@ -96,22 +95,22 @@ into structured intel**. Chosen for those two problems:
   threat actors actually discussed, and a **confidence** score per label. This
   is the split that matters: the AI owns judgment; it is **never shown an
   indicator**, so it cannot add, drop, or mutate an IOC. Model-agnostic
-  (any OpenRouter slug; default gemini-2.5-flash-lite). On failure the article
-  is parked `pending` and retried; keyword classifiers are the offline
-  fallback.
+  (any OpenRouter slug; default `openai/gpt-4o-mini`). On failure the article
+  is parked `pending` and retried. There is no keyword fallback: an
+  OpenRouter key is required.
 - **SimHash** (custom, `utils.py`) — 64-bit fingerprint with 4×16-bit banding
   for near-duplicate detection; catches the same story syndicated/reworded
   across sources that exact-hash dedup misses.
 - **Union-find** (custom, `analysis/incidents.py`) — clusters articles into
   *incidents* by shared strong IOCs + actor∧CVE within a time window.
-- **Keyword classifiers** (`analysis/topics.py`, `categories.py`) — the
-  original topic gate and country/sector/actor taxonomy, word-boundary matching
-  plus tunable blocklists (`Resources/*.txt`). Now the **fallback** for when AI
-  labeling is off.
+- **Taxonomy** (`analysis/taxonomy.py`) — the canonical topic, sector, country
+  and actor names the AI's output is snapped to, plus the per-label terms used
+  only to find **evidence snippets** (where in the text a label is mentioned).
 
 **Storage & concurrency**
-- **PostgreSQL** + **psycopg 3** + **psycopg-pool** — the single backbone. IOCs
-  are normalised (`indicators` ↔ `article_indicators` / `feed_indicators`) for
+- **PostgreSQL** + **psycopg 3** + **psycopg-pool** — the single backbone.
+  Label/indicator blobs are JSONB with GIN indexes (label filters), and
+  `pg_trgm` indexes serve the feed's substring search. IOCs are normalised (`indicators` ↔ `article_indicators` / `feed_indicators`) for
   cross-source correlation and confidence. `FOR UPDATE SKIP LOCKED` makes
   Postgres double as the work queue.
 - **threading** (not asyncio) — the workload is I/O-bound fetches + a shared DB;
@@ -202,10 +201,14 @@ cd ui && nvm use && npm install && npm run dev            # Vite on :5173
 Configuration is entirely environment-driven (`INTEL_*` vars, loaded from
 `.env`); see `src/intel_pipeline/config.py` for the full list and defaults.
 
-**AI labeling** is opt-in: set `OPENROUTER_API_KEY` and
-`INTEL_AI_LABELING_ENABLED=1` (model via `INTEL_AI_LABEL_MODEL`). Off by
-default, in which case the keyword classifiers run. To relabel an existing
-corpus with AI, use `scripts/backfill_ai_labels.py`.
+**AI labeling is required**: set `OPENROUTER_API_KEY` in `.env` (model via
+`INTEL_AI_LABEL_MODEL`). Without it the pipeline refuses to start enrichment
+and the Pipeline tab shows why. Each enriched article costs one OpenRouter
+call. To relabel articles labeled by an older model (or by the keyword
+classifiers this project used to have), run `scripts/backfill_ai_labels.py`.
+
+Python dependencies: `requirements.in` lists the direct ones;
+`requirements.txt` is the pinned lock generated from it with `pip-compile`.
 
 ---
 
@@ -220,7 +223,6 @@ Which files own which process (`src/intel_pipeline/` unless noted):
 
 **Gather** (feeds → `discovered` URLs)
 - `core/feeds.py` — polls & parses RSS/Atom feeds.
-- `core/sitemaps.py` — sitemap discovery/parsing for sources without a feed.
 - `http/reddit.py` — Reddit `.rss` fetch + external-link resolution.
 
 **Fetch & anti-bot** (used by enrich)
@@ -233,46 +235,44 @@ Which files own which process (`src/intel_pipeline/` unless noted):
 **Analysis** (per-article, during enrich)
 - `analysis/relevance.py` — structural filter (path rules, robots, min length).
 - `analysis/ai_labeler.py` — one OpenRouter call → topics + sectors + countries
-  + actors + confidence (opt-in via `INTEL_AI_LABELING_ENABLED`; never sees IOCs;
-  failures park the article `pending`).
-- `analysis/topics.py` — keyword topic classifier (relevance-gate fallback when
-  AI labeling is off).
+  + actors + confidence (never sees IOCs; failures park the article `pending`).
+- `analysis/taxonomy.py` — label vocabularies, `canonicalize_actors()` (AI-named
+  actors → MITRE names), and evidence-snippet lookup.
+- `analysis/mitre_loader.py` — ATT&CK bundle → actor names/aliases.
 - `analysis/indicators.py` — iocsearcher IOC extraction, confidence, defang-gating.
 - `analysis/allowlists.py` — benign IP/domain/version filters.
 - `analysis/links.py` — outbound-link extraction (cited-source discovery).
 - `utils.py` — SimHash near-dup, hashing, digest detection, URL helpers.
 
-**Categorize** (keyword fallback path)
-- `analysis/categories.py` — keyword country/sector/actor labelling + precision
-  blocklists; also `canonicalize_actors()` maps AI-named actors → MITRE names.
-- `analysis/mitre_loader.py` — ATT&CK bundle → actor names/aliases.
-
-**Feed + enrichment loop**
+**Periodic jobs**
 - `collectors/feeds.py` — structured-feed collectors (CISA KEV, abuse.ch, Spamhaus).
 - `collectors/worker.py` — runs collectors, upserts feed indicators.
 - `enrichment/cve.py` — EPSS + KEV + NVD CVSS enrichment.
-- `analysis/incidents.py` — union-find incident clustering.
+- `analysis/incidents.py` — union-find incident clustering (+ AI descriptions).
 
 **Export**
 - `stix_export.py` — article → STIX 2.1 bundle (deterministic ids).
 - `export/{file_exporter,opencti_exporter,worker}.py` — sinks + export worker.
 
 **Storage & serving**
-- `db/queries.py` — schema (`init_db`) and all SQL.
-- `web/server.py` — FastAPI REST API + serves the SPA.
+- `db/queries.py` — schema (`init_db`, incl. in-place migrations) and the
+  pipeline's SQL.
+- `db/web_queries.py` — the read/admin queries behind the REST API.
+- `web/server.py` — FastAPI REST API (pooled connections) + serves the SPA
+  from `ui/dist`.
 
 **Frontend** (`ui/src/`)
+- `api.js` — `useApi` hook and request helpers every view uses.
 - `App.jsx` + `components/` — dashboard views: `FeedView`, `CvesView`,
   `FeedsView`, `IncidentsView`, `ArticleDetail`, `SourcesView`, `OpsView`.
 
-**Resources** (`Resources/`) — feed lists + tunable keyword/allowlist files
-(`working_sources.txt`, `ambiguous_aliases.txt`, `ambiguous_sector_keywords.txt`,
-`allowlist_domains.txt`).
+**Resources** (`Resources/`) — the feed list (`working_sources.txt`), the IOC
+allowlist (`allowlist_domains.txt`), and terms kept out of evidence-snippet
+lookup (`ambiguous_aliases.txt`, `ambiguous_sector_keywords.txt`).
 
-**Scripts** (`scripts/`) — `benchmark_ai_labels.py` (compare AI models vs the
-keyword labels on a sample, with measured cost) and `backfill_ai_labels.py`
-(resumable re-label of existing articles). Both need `OPENROUTER_API_KEY`.
-Under Docker run them in the web container, e.g.
+**Scripts** (`scripts/`) — `backfill_ai_labels.py` (resumable AI re-label of
+existing articles; needs `OPENROUTER_API_KEY`).
+Under Docker run it in the web container, e.g.
 `docker compose exec web python scripts/backfill_ai_labels.py --resume`.
 
 **Dev tooling** (repo root)

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Re-label already-enriched articles with the AI labeler.
 
+Use it to replace labels written by an older model, or by the keyword
+classifiers that predate AI-only labeling.
+
 Walks enriched articles that have stored text (id order), calls OpenRouter, and
 overwrites topics + sectors + countries + actors + confidence via
 ``apply_ai_labels``. Relevance is re-evaluated both ways: an article the AI now
@@ -11,7 +14,7 @@ serial. Resumable via a checkpoint file.
 Filtered articles that DO have stored text (AI-demoted earlier) are re-checked
 too and promoted back to ``enriched`` if the AI now finds them relevant.
 Filtered articles with no text (dropped before enrichment: robots.txt, the old
-cyber gate) are not touched here — resurrecting them needs a re-fetch by the
+keyword gates) are not touched here — resurrecting them needs a re-fetch by the
 pipeline, which is a separate path.
 
 Usage:
@@ -39,7 +42,11 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 from intel_pipeline import config
-from intel_pipeline.analysis.ai_labeler import AiLabelError, label_article
+from intel_pipeline.analysis.ai_labeler import (
+    AiLabelError,
+    ai_categories,
+    label_article,
+)
 from intel_pipeline.db import apply_ai_labels
 
 CHECKPOINT = Path(__file__).with_name(".backfill_ai_labels.checkpoint")
@@ -147,12 +154,7 @@ def main() -> int:
                         continue
 
                     topics = got["topics"]
-                    cats = {
-                        "countries": got["countries"],
-                        "sectors": got["sectors"],
-                        "groups": got["actors"],
-                        "confidence": got["confidence"],
-                    }
+                    cats = ai_categories(got)
                     if not topics:
                         demoted += 1
 

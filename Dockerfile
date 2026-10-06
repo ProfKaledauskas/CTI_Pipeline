@@ -1,5 +1,5 @@
 # ---------------------------------------------------------------------------
-# Stage 1: build the React UI (ui/ → frontend/dist) so no host Node is needed.
+# Stage 1: build the React UI (ui/ → ui/dist) so no host Node is needed.
 FROM node:22-slim AS ui
 
 WORKDIR /app/ui
@@ -38,8 +38,7 @@ RUN patchright install --with-deps chromium
 COPY src/ src/
 COPY Resources/ Resources/
 COPY scripts/ scripts/
-COPY frontend/ frontend/
-COPY --from=ui /app/frontend/dist frontend/dist
+COPY --from=ui /app/ui/dist ui/dist
 
 # ---------------------------------------------------------------------------
 # Default: run the web server (the pipeline runs inside it as threads,

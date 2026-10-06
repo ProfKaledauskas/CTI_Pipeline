@@ -14,5 +14,5 @@ build/
 .mypy_cache/
 Documentation/
 ui/node_modules/
-frontend/dist/
+ui/dist/
 data/

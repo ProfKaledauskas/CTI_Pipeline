@@ -1,4 +1,6 @@
 import { useState, useEffect } from 'react'
+import { useApi } from '../api.js'
+import ApiError from './ApiError.jsx'
 import { Tag } from './Tags.jsx'
 import { iocTagType, confClass } from './iocFormat.js'
 import { topicLabel } from './topics.js'
@@ -6,44 +8,28 @@ import CategoryEditor from './CategoryEditor.jsx'
 import './ArticleDetail.css'
 
 export default function ArticleDetail({ articleId, taxonomy, onCategoriesSaved, onDelete, onOpenArticle, onOpenIncident }) {
-  const [article, setArticle] = useState(null)
-  const [loading, setLoading] = useState(true)
   const [editingCats, setEditingCats] = useState(false)
-  const [conn, setConn] = useState(null)
-  const [connLoading, setConnLoading] = useState(true)
+  const detail = useApi(`/api/articles/${articleId}`)
+  // Related intelligence (Connections), refetched whenever the article
+  // changes — including when the reader clicks through to a related one.
+  const connections = useApi(`/api/articles/${articleId}/connections`)
+  const article = detail.data
+  const conn = connections.data
+  const connLoading = connections.loading
 
-  const load = async () => {
-    setLoading(true)
-    try {
-      const r = await fetch(`/api/articles/${articleId}`)
-      if (r.ok) setArticle(await r.json())
-    } catch {}
-    setLoading(false)
-  }
-
-  useEffect(() => { load() }, [articleId])
-
-  // Related intelligence (Connections). Refetched whenever the article changes,
-  // including when the reader clicks through to a related article.
   useEffect(() => {
-    let alive = true
-    setConn(null)
-    setConnLoading(true)
-    fetch(`/api/articles/${articleId}/connections`)
-      .then(r => r.ok ? r.json() : null)
-      .then(d => { if (alive) { setConn(d); setConnLoading(false) } })
-      .catch(() => { if (alive) setConnLoading(false) })
     document.querySelector('.feed-detail-scroll')?.scrollTo(0, 0)
-    return () => { alive = false }
   }, [articleId])
 
-  if (loading) return <div className="detail-loading"><span className="spinner" /></div>
-  if (!article) return <div className="detail-loading">Failed to load.</div>
+  if (detail.error && !article) {
+    return <div className="detail-loading"><ApiError error={detail.error} onRetry={detail.reload} /></div>
+  }
+  if (!article) return <div className="detail-loading"><span className="spinner" /></div>
 
   const a = article
   const cat = a.categories || {}
-  // AI attribution confidence (0-1) per label + overall; absent on
-  // keyword-labeled / not-yet-relabeled articles.
+  // AI attribution confidence (0-1) per label + overall; absent on labels
+  // written before confidence scoring existed or edited by hand.
   const conf = cat.confidence || {}
   const confFor = (type, label) => {
     const m = type === 'group' ? conf.actors
@@ -146,7 +132,7 @@ export default function ArticleDetail({ articleId, taxonomy, onCategoriesSaved, 
           <CategoryEditor
             article={a}
             taxonomy={taxonomy}
-            onSaved={() => { setEditingCats(false); load(); onCategoriesSaved() }}
+            onSaved={() => { setEditingCats(false); detail.reload(); onCategoriesSaved() }}
             onCancel={() => setEditingCats(false)}
           />
         ) : (
@@ -169,7 +155,7 @@ export default function ArticleDetail({ articleId, taxonomy, onCategoriesSaved, 
                )
              })}
             {!cat.countries?.length && !cat.sectors?.length && !cat.groups?.length && (
-              <span className="no-data">{a.categories_processed ? 'No categories matched.' : 'Pending categorization.'}</span>
+              <span className="no-data">{a.categories_processed ? 'No categories assigned.' : 'Not labeled yet.'}</span>
             )}
           </div>
         )}
@@ -379,19 +365,11 @@ function IocRow({ x, currentId, onOpenArticle }) {
 // The other articles/sources that cite a given indicator. Reuses the shared
 // /api/indicators/articles drill-down endpoint; the current article is dropped.
 function IocCitations({ type, value, currentId, onOpenArticle }) {
-  const [rows, setRows] = useState(null)
+  const params = new URLSearchParams({ type, value, limit: 25 })
+  const { data: rows, error, loading, reload } = useApi(`/api/indicators/articles?${params}`)
 
-  useEffect(() => {
-    let alive = true
-    const p = new URLSearchParams({ type, value, limit: 25 })
-    fetch(`/api/indicators/articles?${p}`)
-      .then(r => r.ok ? r.json() : [])
-      .then(d => { if (alive) setRows(Array.isArray(d) ? d : []) })
-      .catch(() => { if (alive) setRows([]) })
-    return () => { alive = false }
-  }, [type, value])
-
-  if (rows === null) return <div className="ioc-cite ioc-cite-loading"><span className="spinner" /></div>
+  if (error) return <div className="ioc-cite"><ApiError error={error} onRetry={reload} /></div>
+  if (loading || rows === null) return <div className="ioc-cite ioc-cite-loading"><span className="spinner" /></div>
   const others = rows.filter(a => a.id !== currentId)
   if (others.length === 0) return <div className="ioc-cite ioc-cite-empty">No other article cites this indicator.</div>
 
